@@ -29,13 +29,14 @@ struct GestureTemplate: Codable, Identifiable {
     var requiresLeftFist: Bool = false
     var requiresTwoHands: Bool = false
     var isASLTReference: Bool = false
+    var motion: GestureMotion = .automatic
     var threshold: Double = 0.18
     var examples: [[[Double]]] = []
 }
 
 extension GestureTemplate {
     private enum CodingKeys: String, CodingKey {
-        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, isASLTReference, threshold, examples
+        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, isASLTReference, motion, threshold, examples
     }
 
     init(from decoder: Decoder) throws {
@@ -48,9 +49,18 @@ extension GestureTemplate {
         requiresLeftFist = try values.decode(Bool.self, forKey: .requiresLeftFist)
         requiresTwoHands = try values.decodeIfPresent(Bool.self, forKey: .requiresTwoHands) ?? requiresLeftFist
         isASLTReference = try values.decodeIfPresent(Bool.self, forKey: .isASLTReference) ?? false
+        motion = try values.decodeIfPresent(GestureMotion.self, forKey: .motion) ?? .automatic
         threshold = try values.decode(Double.self, forKey: .threshold)
         examples = try values.decode([[[Double]]].self, forKey: .examples)
     }
+}
+
+enum GestureMotion: String, Codable, CaseIterable, Identifiable {
+    case automatic = "Auto"
+    case hold = "Hold"
+    case movement = "Movement"
+
+    var id: String { rawValue }
 }
 
 enum GestureAction: String, Codable, CaseIterable, Identifiable {
@@ -73,6 +83,27 @@ enum GestureIndicator {
 }
 
 enum GestureMatcher {
+    static func isDynamic(_ template: GestureTemplate) -> Bool {
+        switch template.motion {
+        case .hold: return false
+        case .movement: return true
+        case .automatic:
+            guard !template.examples.isEmpty else { return false }
+            let distances = template.examples.map(motionMagnitude).sorted()
+            return distances[distances.count / 2] >= 0.5
+        }
+    }
+
+    static func motionMagnitude(_ sequence: [[Double]]) -> Double {
+        guard let first = sequence.first, first.count >= 44 else { return 0 }
+        let wrist = first.count == 88 ? 42 : first.count - 2
+        return sequence.reduce(0.0) { maximum, frame in
+            guard frame.count == first.count else { return maximum }
+            let travel = hypot(frame[wrist] - first[wrist], frame[wrist + 1] - first[wrist + 1])
+            let pose = poseDistance(first, frame)
+            return max(maximum, travel, pose)
+        }
+    }
     static func poseDistance(_ lhs: [Double], _ rhs: [Double]) -> Double {
         guard lhs.count == rhs.count, lhs.count >= 4 else { return .infinity }
         let size = lhs.count - 2
@@ -124,18 +155,18 @@ enum GestureMatcher {
         return sqrt(sum / Double(a.count * width))
     }
 
-    private static func scored(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool) -> [(GestureTemplate, Double)] {
+    private static func scored(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool, minimumExamples: Int, ignoreAppFilter: Bool) -> [(GestureTemplate, Double)] {
         templates.compactMap { template -> (GestureTemplate, Double)? in
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
-            guard template.examples.count >= 5,
+            guard template.examples.count >= minimumExamples,
                   samples.count >= 18,
-                  samples.allSatisfy({ ($0.leftFeatures != nil) == twoHands }),
+                  (!twoHands || samples.allSatisfy({ $0.leftFeatures != nil })),
                   (!template.requiresLeftFist || samples.allSatisfy(\.leftFist)),
                   (!template.isASLTReference || aslTMatch),
-                  template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
+                  ignoreAppFilter || template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
             let sequence = samples.compactMap { $0.combinedFeatures(twoHands: twoHands) }
             let scores = template.examples.map { distance(sequence, $0) }.sorted()
-            let score = scores[2]
+            let score = scores[min(2, scores.count - 1)]
             return (template, score)
         }
     }
@@ -150,12 +181,12 @@ enum GestureMatcher {
     }
 
     static func bestMatch(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> GestureTemplate? {
-        winner(scored(samples, templates: templates, app: app, aslTMatch: aslTMatch))
+        winner(scored(samples, templates: templates, app: app, aslTMatch: aslTMatch, minimumExamples: 5, ignoreAppFilter: false))
     }
 
-    static func indicators(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> [UUID: GestureIndicator] {
+    static func indicators(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true, ignoreAppFilter: Bool = false) -> [UUID: GestureIndicator] {
         var result = Dictionary(uniqueKeysWithValues: templates.map { ($0.id, GestureIndicator.red) })
-        let scores = scored(samples, templates: templates, app: app, aslTMatch: aslTMatch)
+        let scores = scored(samples, templates: templates, app: app, aslTMatch: aslTMatch, minimumExamples: 1, ignoreAppFilter: ignoreAppFilter)
         for (template, score) in scores where score <= template.threshold + 0.06 {
             result[template.id] = .yellow
         }

@@ -11,7 +11,7 @@ import CoreFoundation
     private var controller: NSWindowController?
 
     func show() {
-        AppRuntime.model.prepareForEditing()
+        AppRuntime.model.studioDidOpen()
         if controller == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
@@ -37,6 +37,7 @@ import CoreFoundation
     }
 
     func windowWillClose(_ notification: Notification) {
+        AppRuntime.model.studioDidClose()
         NSApplication.shared.setActivationPolicy(.accessory)
     }
 
@@ -76,7 +77,7 @@ import CoreFoundation
         MenuBarExtra("Agent Bending", systemImage: model.tracking ? (model.armed ? "hand.raised.fill" : "hand.raised") : "hand.raised.slash") {
             Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking() }
             Button(model.armed ? "Disarm gestures" : "Arm gestures") { model.toggleArmed() }
-                .disabled(!model.tracking)
+                .disabled(!model.tracking || model.studioOpen)
             Toggle("Practice mode", isOn: Binding(
                 get: { model.settings.practiceMode },
                 set: { model.setPracticeMode($0) }
@@ -113,7 +114,7 @@ private struct StudioView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Gestures").font(.title2.bold())
-                Text(model.tracking ? (model.armed ? "Tracking · armed" : "Tracking · disarmed") : "Camera stopped")
+                Text(model.tracking ? "Studio practice · commands paused" : "Camera stopped")
                     .foregroundStyle(.secondary)
                 List {
                     ForEach(model.settings.gestures) { gesture in
@@ -127,7 +128,7 @@ private struct StudioView: View {
                                     .accessibilityLabel(indicatorLabel(model.gestureIndicators[gesture.id] ?? .red))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(gesture.name)
-                                    Text("\(gesture.action.rawValue) · \(gesture.examples.count) samples")
+                                    Text(gesture.examples.isEmpty ? "Record an example to light up" : "\(gesture.action.rawValue) · \(gesture.examples.count) examples")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -145,7 +146,7 @@ private struct StudioView: View {
                     legendItem("Match", color: .green)
                 }
                 .font(.caption2)
-                Text("Lights update with the camera, even while disarmed. Five examples are needed for a gesture to match.")
+                Text("Lights compare after your first saved example. Five examples are needed before a gesture can run. Studio always pauses commands.")
                     .font(.caption2).foregroundStyle(.secondary)
                 HStack {
                     Button("Add") {
@@ -311,6 +312,11 @@ private struct StudioView: View {
         Toggle("Require two hands", isOn: twoHandBinding(index))
         Toggle("Require left fist throughout", isOn: leftFistBinding(index))
         Toggle("Check against the ASL T handshape", isOn: gestureBinding(index, \.isASLTReference))
+        Picker("Gesture motion", selection: gestureBinding(index, \.motion)) {
+            ForEach(GestureMotion.allCases) { motion in Text(motion.rawValue).tag(motion) }
+        }
+        Text("Auto detects movement from your recordings. Choose Movement to keep a completed gesture green briefly, or Hold for a static pose.")
+            .font(.caption).foregroundStyle(.secondary)
         HStack {
             Text("Match tolerance")
             Slider(value: gestureBinding(index, \.threshold), in: 0.08...0.45)

@@ -24,7 +24,9 @@ import Foundation
         precondition(GestureMatcher.bestMatch(relaxedLeft, templates: [template], app: "Brave Browser") == nil)
         precondition(GestureMatcher.bestMatch(lateFist, templates: [template], app: "Brave Browser") == nil)
         precondition(GestureMatcher.bestMatch(missingSecondHand, templates: [template], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.indicators(missingSecondHand, templates: [template], app: "Brave Browser")[template.id] == .red)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template], app: "Herdr") == nil)
+        precondition(GestureMatcher.indicators(twoHands, templates: [template], app: "Herdr", ignoreAppFilter: true)[template.id] == .green)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template], app: "Brave Browser") != nil)
         template.isASLTReference = true
         let restored = try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(template))
@@ -32,6 +34,10 @@ import Foundation
         precondition(GestureMatcher.bestMatch(twoHands, templates: [restored], app: "Brave Browser", aslTMatch: false) == nil)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template, template], app: "Brave Browser") == nil)
         var solo = GestureTemplate(name: "Solo", action: .shortcut)
+        precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .red)
+        solo.examples = [oneHand.map(\.features)]
+        precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .green)
+        precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
         solo.examples = Array(repeating: oneHand.map(\.features), count: 4)
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
         solo.examples.append(oneHand.map(\.features))
@@ -40,8 +46,8 @@ import Foundation
         let nearHand = Array(repeating: HandSample(features: [0.33, 0.33, 0.3, 0.4], leftFeatures: nil, leftFist: false), count: 24)
         precondition(GestureMatcher.bestMatch(nearHand, templates: [solo], app: "Brave Browser") == nil)
         precondition(GestureMatcher.indicators(nearHand, templates: [solo], app: "Brave Browser")[solo.id] == .yellow)
-        precondition(GestureMatcher.indicators(twoHands, templates: [solo], app: "Brave Browser")[solo.id] == .red)
-        precondition(GestureMatcher.bestMatch(twoHands, templates: [solo], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.indicators(twoHands, templates: [solo], app: "Brave Browser")[solo.id] == .green)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [solo], app: "Brave Browser") != nil)
         let far = Array(repeating: [5.0, 5.0, 0.3, 0.4], count: 24)
         solo.examples = [oneHand.map(\.features), oneHand.map(\.features), far, far, far]
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
@@ -49,6 +55,20 @@ import Foundation
         let swipeRight = [[0.0, 0.0, 0.2, 0.5], [0.0, 0.0, 0.4, 0.5]]
         let swipeLeft = [[0.0, 0.0, 0.4, 0.5], [0.0, 0.0, 0.2, 0.5]]
         precondition(GestureMatcher.distance(swipeRight, swipeLeft) > 0.2)
+
+        let stationary = Array(repeating: Array(repeating: 0.0, count: 44), count: 12)
+        var moving = stationary
+        for index in moving.indices { moving[index][42] = Double(index) * 0.1 }
+        var motionTemplate = GestureTemplate(name: "Swipe", action: .shortcut)
+        motionTemplate.examples = [moving]
+        precondition(GestureMatcher.isDynamic(motionTemplate))
+        motionTemplate.examples = [stationary]
+        precondition(!GestureMatcher.isDynamic(motionTemplate))
+        motionTemplate.motion = .movement
+        precondition(GestureMatcher.isDynamic(motionTemplate))
+        motionTemplate.motion = .hold
+        precondition(!GestureMatcher.isDynamic(motionTemplate))
+        precondition(try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(motionTemplate)).motion == .hold)
 
         var points = Array<CGPoint?>(repeating: nil, count: 21)
         points[0] = CGPoint(x: 0.5, y: 0.2)

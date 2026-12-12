@@ -53,6 +53,7 @@ extension AppSettings {
     @Published var settings: AppSettings
     @Published private(set) var tracking = false
     @Published private(set) var armed = false
+    @Published private(set) var studioOpen = false
     @Published private(set) var handSeen = false
     @Published private(set) var status = "Stopped"
     @Published private(set) var trainingID: UUID?
@@ -80,6 +81,10 @@ extension AppSettings {
     private var pendingMatchCount = 0
     private var wisprActive = false
     private var lastIndicatorAt = Date.distantPast
+    private var dynamicGreenUntil: [UUID: Date] = [:]
+    private var rawIndicators: [UUID: GestureIndicator] = [:]
+    private var lastRawIndicatorAt = Date.distantPast
+    private var indicatorExpiryTimer: Timer?
     private let settingsURL: URL
 
     init() {
@@ -108,6 +113,10 @@ extension AppSettings {
     }
 
     func stop() {
+        indicatorExpiryTimer?.invalidate()
+        indicatorExpiryTimer = nil
+        dynamicGreenUntil = [:]
+        rawIndicators = [:]
         recordingTimer?.invalidate()
         recordingTimer = nil
         trainingSession = nil
@@ -131,7 +140,7 @@ extension AppSettings {
     func toggleTracking() { tracking ? stop() : start() }
 
     func toggleArmed() {
-        guard tracking else { return }
+        guard tracking, !studioOpen else { return }
         armed.toggle()
         recent.removeAll()
         pendingMatchID = nil
@@ -139,14 +148,33 @@ extension AppSettings {
         status = armed ? "Armed" : "Watching, disarmed"
     }
 
-    func prepareForEditing() {
-        if armed { toggleArmed() }
+    func studioDidOpen() {
+        studioOpen = true
+        armed = false
+        dynamicGreenUntil = [:]
+        rawIndicators = [:]
+        gestureIndicators = [:]
+        recent.removeAll()
+        pendingMatchID = nil
+        pendingMatchCount = 0
+        lastMatchPose = nil
+        status = "Studio practice: commands paused"
+    }
+
+    func studioDidClose() {
+        studioOpen = false
+        armed = false
+        recent.removeAll()
+        pendingMatchID = nil
+        pendingMatchCount = 0
+        lastMatchPose = nil
+        status = tracking ? "Watching, disarmed" : "Stopped"
     }
 
     func setPracticeMode(_ enabled: Bool) {
         settings.practiceMode = enabled
         save()
-        status = enabled ? "Practice mode: commands paused" : "Live commands enabled"
+        status = studioOpen ? "Studio practice: commands paused" : enabled ? "Practice mode: commands paused" : "Live commands enabled"
     }
 
     @discardableResult func save() -> Bool {
@@ -177,6 +205,8 @@ extension AppSettings {
         settings = updated
         refreshActions()
         gestureIndicators = [:]
+        dynamicGreenUntil = [:]
+        rawIndicators = [:]
         recent.removeAll()
         pendingMatchID = nil
         status = "Gesture bindings reloaded"
@@ -216,6 +246,8 @@ extension AppSettings {
         recordingResult = nil
         recordingProgress = 0
         gestureIndicators = [:]
+        dynamicGreenUntil = [:]
+        rawIndicators = [:]
         recent.removeAll()
         pendingMatchID = nil
         pendingMatchCount = 0
@@ -295,11 +327,11 @@ extension AppSettings {
     private func receive(_ sample: HandSample?) {
         guard tracking else { return }
         if status == "Starting camera…" || status == "Switching camera…" {
-            status = armed ? "Armed" : "Watching, disarmed"
+            status = studioOpen ? "Studio practice: commands paused" : armed ? "Armed" : "Watching, disarmed"
         }
         handSeen = sample != nil
         guard let sample else {
-            gestureIndicators = [:]
+            updateIndicators([:])
             recent.removeAll()
             lastMatchPose = nil
             pendingMatchID = nil
@@ -327,11 +359,6 @@ extension AppSettings {
             return
         }
         guard trainingID == nil else { return }
-        if let previous = recent.last, (previous.leftFeatures != nil) != (sample.leftFeatures != nil) {
-            recent.removeAll()
-            pendingMatchID = nil
-            pendingMatchCount = 0
-        }
         recent.append(sample)
         if recent.count > 30 { recent.removeFirst() }
         let rightHand = skeletons.first(where: { $0.handedness == "Right" }) ?? skeletons.first
@@ -339,10 +366,11 @@ extension AppSettings {
         let looksLikeT = tFeedback.fingersCurled && tFeedback.thumbInGap
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
-            gestureIndicators = GestureMatcher.indicators(Array(recent.suffix(24)), templates: settings.gestures, app: appName, aslTMatch: looksLikeT)
+            let current = GestureMatcher.indicators(Array(recent.suffix(24)), templates: settings.gestures, app: appName, aslTMatch: looksLikeT, ignoreAppFilter: studioOpen)
+            updateIndicators(current)
             lastIndicatorAt = Date()
         }
-        guard recent.count >= 18, lastMatchPose == nil,
+        guard !studioOpen, recent.count >= 18, lastMatchPose == nil,
               Date().timeIntervalSince(lastMatchAt) > 1.25 else { return }
         let window = Array(recent.suffix(24))
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
@@ -362,7 +390,39 @@ extension AppSettings {
         run(gesture)
     }
 
+    private func updateIndicators(_ current: [UUID: GestureIndicator]) {
+        let now = Date()
+        rawIndicators = current
+        lastRawIndicatorAt = now
+        for gesture in settings.gestures where current[gesture.id] == .green && GestureMatcher.isDynamic(gesture) {
+            dynamicGreenUntil[gesture.id] = now.addingTimeInterval(0.8)
+        }
+        dynamicGreenUntil = dynamicGreenUntil.filter { $0.value > now }
+        renderIndicators()
+        if !dynamicGreenUntil.isEmpty && indicatorExpiryTimer == nil {
+            indicatorExpiryTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.dynamicGreenUntil = self.dynamicGreenUntil.filter { $0.value > Date() }
+                    if Date().timeIntervalSince(self.lastRawIndicatorAt) > 0.2 { self.rawIndicators = [:] }
+                    self.renderIndicators()
+                    if self.dynamicGreenUntil.isEmpty {
+                        self.indicatorExpiryTimer?.invalidate()
+                        self.indicatorExpiryTimer = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func renderIndicators() {
+        var display = rawIndicators
+        for id in dynamicGreenUntil.keys { display[id] = .green }
+        gestureIndicators = display
+    }
+
     private func run(_ gesture: GestureTemplate) {
+        guard !studioOpen else { return }
         if settings.practiceMode && gesture.action != .toggleArm {
             status = "Practice match: \(gesture.name)"
             return
