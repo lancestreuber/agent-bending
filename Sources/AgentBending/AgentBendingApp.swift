@@ -11,6 +11,7 @@ import CoreFoundation
     private var controller: NSWindowController?
 
     func show() {
+        AppRuntime.model.prepareForEditing()
         if controller == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
@@ -70,6 +71,10 @@ import CoreFoundation
             Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking() }
             Button(model.armed ? "Disarm gestures" : "Arm gestures") { model.toggleArmed() }
                 .disabled(!model.tracking)
+            Toggle("Practice mode", isOn: Binding(
+                get: { model.settings.practiceMode },
+                set: { model.setPracticeMode($0) }
+            ))
             Divider()
             Text(model.status)
             StudioMenuButton()
@@ -154,17 +159,7 @@ private struct StudioView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .padding([.top, .horizontal], 16)
                 HStack {
-                    Picker("Camera", selection: Binding(
-                        get: { model.settings.selectedCameraID },
-                        set: { model.selectCamera($0) }
-                    )) {
-                        Text("Automatic").tag("")
-                        ForEach(model.cameraOptions) { option in
-                            Text(option.name).tag(option.id)
-                        }
-                    }
-                    .frame(maxWidth: 360)
-                    Button("Refresh") { model.refreshCameras() }
+                    Text("MacBook FaceTime camera")
                     Spacer()
                     Button(previewExpanded ? "Smaller view" : "Wider view") { previewExpanded.toggle() }
                 }
@@ -201,7 +196,7 @@ private struct StudioView: View {
                         editor(index)
                     } else {
                         Text("Select a gesture or add one.").font(.title3)
-                        Text("Record three examples of a movement, then bind it to a command. Keep the gesture short and deliberate.")
+                        Text("Record at least five examples, then bind the gesture to a command. Eight to twelve varied recordings usually give the matcher a better range to compare.")
                             .foregroundStyle(.secondary)
                     }
                     Divider()
@@ -220,6 +215,10 @@ private struct StudioView: View {
                     Text("Status: \(model.status)").font(.caption).foregroundStyle(.secondary)
                     Text(model.handSeen ? "Hand visible" : "No hand visible")
                         .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Practice mode: show matches without running commands", isOn: Binding(
+                        get: { model.settings.practiceMode },
+                        set: { model.setPracticeMode($0) }
+                    ))
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -240,7 +239,8 @@ private struct StudioView: View {
             TextField(action == .openApp ? "App name, e.g. Discord" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
         }
         TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
-        Toggle("Require left fist while right hand gestures", isOn: gestureBinding(index, \.requiresLeftFist))
+        Toggle("Require two hands", isOn: twoHandBinding(index))
+        Toggle("Require left fist throughout", isOn: leftFistBinding(index))
         Toggle("Check against the ASL T handshape", isOn: gestureBinding(index, \.isASLTReference))
         HStack {
             Text("Match tolerance")
@@ -255,7 +255,7 @@ private struct StudioView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.tracking || model.trainingID != nil)
                 .accessibilityLabel("Record example")
-            Text("\(model.settings.gestures[index].examples.count) recorded")
+            Text("\(model.settings.gestures[index].examples.count) recorded · 5 needed")
             if model.settings.gestures[index].examples.count > 0 {
                 Button("Clear examples") {
                     model.settings.gestures[index].examples.removeAll()
@@ -263,8 +263,24 @@ private struct StudioView: View {
                 }
             }
         }
-        Text("Recording begins after a three-second countdown and lasts 1.5 seconds. Gesture recognition runs only while armed, except for an Arm / disarm gesture.")
+        Text("Recording begins after a three-second countdown and lasts 1.5 seconds. Keep both hands visible for a two-hand gesture. Actions run only while armed, except Arm / disarm.")
             .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func twoHandBinding(_ index: Int) -> Binding<Bool> {
+        Binding(get: { model.settings.gestures[index].requiresTwoHands || model.settings.gestures[index].requiresLeftFist }, set: {
+            model.settings.gestures[index].requiresTwoHands = $0
+            if !$0 { model.settings.gestures[index].requiresLeftFist = false }
+            model.save()
+        })
+    }
+
+    private func leftFistBinding(_ index: Int) -> Binding<Bool> {
+        Binding(get: { model.settings.gestures[index].requiresLeftFist }, set: {
+            model.settings.gestures[index].requiresLeftFist = $0
+            if $0 { model.settings.gestures[index].requiresTwoHands = true }
+            model.save()
+        })
     }
 
     private func gestureBinding<Value>(_ index: Int, _ path: WritableKeyPath<GestureTemplate, Value>) -> Binding<Value> {

@@ -2,11 +2,6 @@ import AVFoundation
 import Vision
 import Foundation
 
-struct CameraOption: Identifiable {
-    let id: String
-    let name: String
-}
-
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onFrame: ((HandSample?, [HandSkeleton], CGSize) -> Void)?
     var onError: ((String) -> Void)?
@@ -16,31 +11,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let captureQueue = DispatchQueue(label: "agentbending.capture")
     private var lastFrame = 0.0
     private var active = false
-    private var selectedDeviceID = ""
-
-    private static func discoverDevices() -> [AVCaptureDevice] {
-        AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .continuityCamera, .external],
-            mediaType: .video,
-            position: .unspecified
-        ).devices
-    }
-
-    static func availableCameras() -> [CameraOption] {
-        discoverDevices().map { CameraOption(id: $0.uniqueID, name: $0.localizedName) }
-    }
-
-    func selectDevice(_ id: String) {
-        captureQueue.async { [weak self] in
-            guard let self else { return }
-            self.selectedDeviceID = id
-            if self.session.isRunning {
-                self.active = false
-                self.session.stopRunning()
-                self.configureAndStart()
-            }
-        }
-    }
 
     func start() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -69,8 +39,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             self.session.beginConfiguration()
             self.session.inputs.forEach { self.session.removeInput($0) }
             self.session.outputs.forEach { self.session.removeOutput($0) }
-            let chosen = self.selectedDeviceID.isEmpty ? nil : Self.discoverDevices().first(where: { $0.uniqueID == self.selectedDeviceID })
-            guard let camera = chosen ?? AVCaptureDevice.default(for: .video),
+            guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified),
                   let input = try? AVCaptureDeviceInput(device: camera),
                   self.session.canAddInput(input) else {
                 self.session.commitConfiguration()
@@ -109,10 +78,13 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         do {
             try VNImageRequestHandler(cvPixelBuffer: pixels, options: [:]).perform([request])
             let hands = request.results ?? []
-            let right = hands.first(where: { $0.chirality == .right }) ?? hands.first
+            let right = hands.first(where: { $0.chirality == .right }) ?? (hands.count == 1 ? hands.first : nil)
             let left = hands.first(where: { $0.chirality == .left && $0 !== right })
-            let fist = left.map(Self.isFist) ?? false
-            let sample = right.flatMap { Self.makeSample($0, leftFist: fist) }
+            let rightFeatures = right.flatMap(Self.makeFeatures)
+            let leftFeatures = left.flatMap(Self.makeFeatures)
+            let sample = rightFeatures.map {
+                HandSample(features: $0, leftFeatures: leftFeatures, leftFist: left.map(Self.isFist) ?? false)
+            }
             let skeletons = hands.map(Self.makeSkeleton)
             let imageSize = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
             DispatchQueue.main.async { [weak self] in self?.onFrame?(sample, skeletons, imageSize) }
@@ -139,7 +111,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         )
     }
 
-    private static func makeSample(_ hand: VNHumanHandPoseObservation, leftFist: Bool) -> HandSample? {
+    private static func makeFeatures(_ hand: VNHumanHandPoseObservation) -> [Double]? {
         guard let points = try? joints.map({ try hand.recognizedPoint($0) }),
               points.allSatisfy({ $0.confidence >= 0.25 }) else { return nil }
         let wrist = points[0].location
@@ -148,7 +120,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let features = points.flatMap { point in
             [Double((point.location.x - wrist.x) / scale), Double((point.location.y - wrist.y) / scale)]
         } + [Double(wrist.x), Double(wrist.y)]
-        return HandSample(features: features, leftFist: leftFist)
+        return features
     }
 
     private static func isFist(_ hand: VNHumanHandPoseObservation) -> Bool {

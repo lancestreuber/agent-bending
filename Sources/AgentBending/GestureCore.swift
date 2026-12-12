@@ -8,7 +8,16 @@ struct HandSkeleton {
 
 struct HandSample: Codable {
     let features: [Double]
+    let leftFeatures: [Double]?
     let leftFist: Bool
+
+    func combinedFeatures(twoHands: Bool) -> [Double]? {
+        if twoHands {
+            guard let leftFeatures else { return nil }
+            return features + leftFeatures
+        }
+        return features
+    }
 }
 
 struct GestureTemplate: Codable, Identifiable {
@@ -18,14 +27,15 @@ struct GestureTemplate: Codable, Identifiable {
     var argument: String = ""
     var appFilter: String = ""
     var requiresLeftFist: Bool = false
+    var requiresTwoHands: Bool = false
     var isASLTReference: Bool = false
-    var threshold: Double = 0.24
+    var threshold: Double = 0.18
     var examples: [[[Double]]] = []
 }
 
 extension GestureTemplate {
     private enum CodingKeys: String, CodingKey {
-        case id, name, action, argument, appFilter, requiresLeftFist, isASLTReference, threshold, examples
+        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, isASLTReference, threshold, examples
     }
 
     init(from decoder: Decoder) throws {
@@ -36,6 +46,7 @@ extension GestureTemplate {
         argument = try values.decode(String.self, forKey: .argument)
         appFilter = try values.decode(String.self, forKey: .appFilter)
         requiresLeftFist = try values.decode(Bool.self, forKey: .requiresLeftFist)
+        requiresTwoHands = try values.decodeIfPresent(Bool.self, forKey: .requiresTwoHands) ?? requiresLeftFist
         isASLTReference = try values.decodeIfPresent(Bool.self, forKey: .isASLTReference) ?? false
         threshold = try values.decode(Double.self, forKey: .threshold)
         examples = try values.decode([[[Double]]].self, forKey: .examples)
@@ -72,6 +83,10 @@ enum GestureMatcher {
             var result = frame
             result[result.count - 2] = (frame[frame.count - 2] - origin[0]) * 4
             result[result.count - 1] = (frame[frame.count - 1] - origin[1]) * 4
+            if frame.count == 88 && sequence[0].count == 88 {
+                result[42] = (frame[42] - sequence[0][42]) * 4
+                result[43] = (frame[43] - sequence[0][43]) * 4
+            }
             return result
         }
         guard sequence.count > 1 else { return Array(repeating: normalized[0], count: count) }
@@ -101,15 +116,23 @@ enum GestureMatcher {
         return sqrt(sum / Double(a.count * width))
     }
 
-    static func bestMatch(_ sequence: [[Double]], templates: [GestureTemplate], leftFist: Bool, app: String, aslTMatch: Bool = true) -> GestureTemplate? {
+    static func bestMatch(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> GestureTemplate? {
         let candidates = templates.compactMap { template -> (GestureTemplate, Double)? in
-            guard template.examples.count >= 3,
-                  (!template.requiresLeftFist || leftFist),
+            let twoHands = template.requiresTwoHands || template.requiresLeftFist
+            guard template.examples.count >= 5,
+                  samples.count >= 18,
+                  samples.allSatisfy({ ($0.leftFeatures != nil) == twoHands }),
+                  (!template.requiresLeftFist || samples.allSatisfy(\.leftFist)),
                   (!template.isASLTReference || aslTMatch),
                   template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
-            let score = template.examples.map { distance(sequence, $0) }.min() ?? .infinity
+            let sequence = samples.compactMap { $0.combinedFeatures(twoHands: twoHands) }
+            let scores = template.examples.map { distance(sequence, $0) }.sorted()
+            let score = scores[2]
             return score <= template.threshold ? (template, score) : nil
         }
-        return candidates.min(by: { $0.1 < $1.1 })?.0
+        let ranked = candidates.sorted { $0.1 < $1.1 }
+        guard let winner = ranked.first else { return nil }
+        if ranked.count > 1 && ranked[1].1 - winner.1 < 0.03 { return nil }
+        return winner.0
     }
 }

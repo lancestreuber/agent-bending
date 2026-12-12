@@ -7,16 +7,39 @@ import Foundation
         precondition(sampled.count == 12 && sampled.first == [0, 0] && sampled.last == [1, 1])
 
         var template = GestureTemplate(name: "Next tab", action: .shortcut)
-        template.examples = Array(repeating: [[0, 0], [1, 1]], count: 3)
+        let right = [0.0, 0.0, 0.3, 0.4]
+        let left = [0.0, 0.0, 0.7, 0.4]
+        let twoHands = Array(repeating: HandSample(features: right, leftFeatures: left, leftFist: true), count: 24)
+        template.examples = Array(repeating: twoHands.map { $0.features + $0.leftFeatures! }, count: 5)
         template.requiresLeftFist = true
+        template.requiresTwoHands = true
         template.appFilter = "Brave Browser"
-        precondition(GestureMatcher.bestMatch(frames, templates: [template], leftFist: false, app: "Brave Browser") == nil)
-        precondition(GestureMatcher.bestMatch(frames, templates: [template], leftFist: true, app: "Herdr") == nil)
-        precondition(GestureMatcher.bestMatch(frames, templates: [template], leftFist: true, app: "Brave Browser") != nil)
+        let oneHand = Array(repeating: HandSample(features: right, leftFeatures: nil, leftFist: false), count: 24)
+        let relaxedLeft = Array(repeating: HandSample(features: right, leftFeatures: left, leftFist: false), count: 24)
+        var lateFist = relaxedLeft
+        lateFist[23] = HandSample(features: right, leftFeatures: left, leftFist: true)
+        var missingSecondHand = twoHands
+        missingSecondHand[10] = HandSample(features: right, leftFeatures: nil, leftFist: false)
+        precondition(GestureMatcher.bestMatch(oneHand, templates: [template], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.bestMatch(relaxedLeft, templates: [template], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.bestMatch(lateFist, templates: [template], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.bestMatch(missingSecondHand, templates: [template], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [template], app: "Herdr") == nil)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [template], app: "Brave Browser") != nil)
         template.isASLTReference = true
         let restored = try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(template))
         precondition(restored.isASLTReference)
-        precondition(GestureMatcher.bestMatch(frames, templates: [restored], leftFist: true, app: "Brave Browser", aslTMatch: false) == nil)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [restored], app: "Brave Browser", aslTMatch: false) == nil)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [template, template], app: "Brave Browser") == nil)
+        var solo = GestureTemplate(name: "Solo", action: .shortcut)
+        solo.examples = Array(repeating: oneHand.map(\.features), count: 4)
+        precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
+        solo.examples.append(oneHand.map(\.features))
+        precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") != nil)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [solo], app: "Brave Browser") == nil)
+        let far = Array(repeating: [5.0, 5.0, 0.3, 0.4], count: 24)
+        solo.examples = [oneHand.map(\.features), oneHand.map(\.features), far, far, far]
+        precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
 
         let swipeRight = [[0.0, 0.0, 0.2, 0.5], [0.0, 0.0, 0.4, 0.5]]
         let swipeLeft = [[0.0, 0.0, 0.4, 0.5], [0.0, 0.0, 0.2, 0.5]]

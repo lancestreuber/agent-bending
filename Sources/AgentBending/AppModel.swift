@@ -12,23 +12,26 @@ struct AppSettings: Codable {
         var finish = GestureTemplate(name: "Grab inward: finish Wispr", action: .wisprFinish)
         var cancel = GestureTemplate(name: "Two fists: cancel Wispr", action: .wisprCancel)
         cancel.requiresLeftFist = true
+        cancel.requiresTwoHands = true
         var discord = GestureTemplate(name: "Left fist + D: Discord", action: .openApp)
         discord.argument = "Discord"
         discord.requiresLeftFist = true
+        discord.requiresTwoHands = true
         var terminal = GestureTemplate(name: "Left fist + T: Terminal", action: .openApp)
         terminal.argument = "Terminal"
         terminal.requiresLeftFist = true
+        terminal.requiresTwoHands = true
         terminal.isASLTReference = true
         return [arm, start, finish, cancel, discord, terminal]
     }()
     var wisprToggleShortcut = "fn+space"
     var wisprCancelShortcut = "escape"
-    var selectedCameraID = ""
+    var practiceMode = true
 }
 
 extension AppSettings {
     private enum CodingKeys: String, CodingKey {
-        case gestures, wisprToggleShortcut, wisprCancelShortcut, selectedCameraID
+        case gestures, wisprToggleShortcut, wisprCancelShortcut, practiceMode
     }
 
     init(from decoder: Decoder) throws {
@@ -36,7 +39,7 @@ extension AppSettings {
         gestures = try values.decode([GestureTemplate].self, forKey: .gestures)
         wisprToggleShortcut = try values.decode(String.self, forKey: .wisprToggleShortcut)
         wisprCancelShortcut = try values.decode(String.self, forKey: .wisprCancelShortcut)
-        selectedCameraID = try values.decodeIfPresent(String.self, forKey: .selectedCameraID) ?? ""
+        practiceMode = try values.decodeIfPresent(Bool.self, forKey: .practiceMode) ?? true
     }
 }
 
@@ -51,15 +54,15 @@ extension AppSettings {
     @Published private(set) var recording = false
     @Published private(set) var skeletons: [HandSkeleton] = []
     @Published private(set) var cameraImageSize = CGSize(width: 4, height: 3)
-    @Published private(set) var cameraOptions: [CameraOption] = []
 
     private let camera = CameraService()
     var previewSession: AVCaptureSession { camera.previewSession }
-    private var recent: [[Double]] = []
+    private var recent: [HandSample] = []
     private var recordingFrames: [[Double]] = []
     private var lastMatchAt = Date.distantPast
     private var lastMatchPose: [Double]?
-    private var aslTHoldStart: Date?
+    private var pendingMatchID: UUID?
+    private var pendingMatchCount = 0
     private var wisprActive = false
     private let settingsURL: URL
 
@@ -68,8 +71,9 @@ extension AppSettings {
             .appendingPathComponent("Library/Application Support/AgentBending", isDirectory: true)
         settingsURL = directory.appendingPathComponent("settings.json")
         settings = (try? Data(contentsOf: settingsURL)).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) } ?? AppSettings()
-        cameraOptions = CameraService.availableCameras()
-        camera.selectDevice(settings.selectedCameraID)
+        for index in settings.gestures.indices where settings.gestures[index].examples.isEmpty && settings.gestures[index].threshold == 0.24 {
+            settings.gestures[index].threshold = 0.18
+        }
         camera.onFrame = { [weak self] sample, skeletons, imageSize in
             guard let self, self.tracking else { return }
             self.skeletons = skeletons
@@ -77,6 +81,7 @@ extension AppSettings {
             self.receive(sample)
         }
         camera.onError = { [weak self] error in self?.status = error }
+        save()
     }
 
     func start() {
@@ -92,8 +97,10 @@ extension AppSettings {
         armed = false
         recording = false
         trainingID = nil
+        trainingCountdown = 0
         recent.removeAll()
-        aslTHoldStart = nil
+        pendingMatchID = nil
+        pendingMatchCount = 0
         handSeen = false
         skeletons = []
         status = "Stopped"
@@ -101,21 +108,23 @@ extension AppSettings {
 
     func toggleTracking() { tracking ? stop() : start() }
 
-    func refreshCameras() { cameraOptions = CameraService.availableCameras() }
-
-    func selectCamera(_ id: String) {
-        settings.selectedCameraID = id
-        save()
-        skeletons = []
-        status = tracking ? "Switching camera…" : "Camera selected"
-        camera.selectDevice(id)
-    }
-
     func toggleArmed() {
         guard tracking else { return }
         armed.toggle()
         recent.removeAll()
+        pendingMatchID = nil
+        pendingMatchCount = 0
         status = armed ? "Armed" : "Watching, disarmed"
+    }
+
+    func prepareForEditing() {
+        if armed { toggleArmed() }
+    }
+
+    func setPracticeMode(_ enabled: Bool) {
+        settings.practiceMode = enabled
+        save()
+        status = enabled ? "Practice mode: commands paused" : "Live commands enabled"
     }
 
     func save() {
@@ -177,7 +186,8 @@ extension AppSettings {
         }
         settings.gestures[index].examples.append(GestureMatcher.resample(recordingFrames))
         save()
-        status = "Saved sample \(settings.gestures[index].examples.count). Record three samples for best results."
+        let count = settings.gestures[index].examples.count
+        status = "Saved sample \(count). Five enable the gesture; 8–12 give it more variation."
     }
 
     private func receive(_ sample: HandSample?) {
@@ -189,53 +199,64 @@ extension AppSettings {
         guard let sample else {
             recent.removeAll()
             lastMatchPose = nil
-            aslTHoldStart = nil
+            pendingMatchID = nil
+            pendingMatchCount = 0
             if recording { recordingFrames.removeAll() }
             return
         }
-        if let lastMatchPose, GestureMatcher.poseDistance(lastMatchPose, sample.features) > 0.35 {
+        if let lastMatchPose,
+           GestureMatcher.poseDistance(lastMatchPose, sample.combinedFeatures(twoHands: lastMatchPose.count > sample.features.count) ?? []) > 0.35 {
             self.lastMatchPose = nil
         }
         if recording {
-            recordingFrames.append(sample.features)
+            guard let template = settings.gestures.first(where: { $0.id == trainingID }) else { return }
+            let twoHands = template.requiresTwoHands || template.requiresLeftFist
+            guard let features = sample.combinedFeatures(twoHands: twoHands),
+                  !template.requiresLeftFist || sample.leftFist else {
+                recordingFrames.removeAll()
+                status = template.requiresLeftFist ? "Keep the left fist and right hand visible." : "Keep both hands visible."
+                return
+            }
+            recordingFrames.append(features)
             return
         }
         guard trainingID == nil else { return }
-        recent.append(sample.features)
+        if let previous = recent.last, (previous.leftFeatures != nil) != (sample.leftFeatures != nil) {
+            recent.removeAll()
+            pendingMatchID = nil
+            pendingMatchCount = 0
+        }
+        recent.append(sample)
         if recent.count > 30 { recent.removeFirst() }
         let rightHand = skeletons.first(where: { $0.handedness == "Right" }) ?? skeletons.first
         let tFeedback = ASLTCoach.evaluate(rightHand)
         let looksLikeT = tFeedback.fingersCurled && tFeedback.thumbInGap
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
-        if armed && sample.leftFist && looksLikeT && lastMatchPose == nil,
-           let genericT = settings.gestures.first(where: {
-               $0.isASLTReference && $0.examples.count < 3 &&
-               ($0.appFilter.isEmpty || $0.appFilter.localizedCaseInsensitiveCompare(appName) == .orderedSame)
-           }) {
-            if let start = aslTHoldStart, Date().timeIntervalSince(start) >= 0.8 {
-                aslTHoldStart = nil
-                lastMatchAt = Date()
-                lastMatchPose = sample.features
-                recent.removeAll()
-                run(genericT)
-                return
-            }
-            if aslTHoldStart == nil { aslTHoldStart = Date() }
-        } else {
-            aslTHoldStart = nil
-        }
         guard recent.count >= 18, lastMatchPose == nil,
               Date().timeIntervalSince(lastMatchAt) > 1.25 else { return }
         let window = Array(recent.suffix(24))
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
-        guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, leftFist: sample.leftFist, app: appName, aslTMatch: looksLikeT) else { return }
+        guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName, aslTMatch: looksLikeT) else {
+            pendingMatchID = nil
+            pendingMatchCount = 0
+            return
+        }
+        pendingMatchCount = pendingMatchID == gesture.id ? pendingMatchCount + 1 : 1
+        pendingMatchID = gesture.id
+        guard pendingMatchCount >= 3 else { return }
+        pendingMatchID = nil
+        pendingMatchCount = 0
         lastMatchAt = Date()
-        lastMatchPose = sample.features
+        lastMatchPose = sample.combinedFeatures(twoHands: gesture.requiresTwoHands || gesture.requiresLeftFist)
         recent.removeAll()
         run(gesture)
     }
 
     private func run(_ gesture: GestureTemplate) {
+        if settings.practiceMode && gesture.action != .toggleArm {
+            status = "Practice match: \(gesture.name)"
+            return
+        }
         switch gesture.action {
         case .toggleArm: toggleArmed()
         case .wisprStart:
