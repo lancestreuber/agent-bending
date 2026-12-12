@@ -3,6 +3,7 @@ import ApplicationServices
 import Combine
 import CoreGraphics
 import Foundation
+import AVFoundation
 
 struct AppSettings: Codable {
     var gestures: [GestureTemplate] = {
@@ -17,6 +18,7 @@ struct AppSettings: Codable {
         var terminal = GestureTemplate(name: "Left fist + T: Terminal", action: .openApp)
         terminal.argument = "Terminal"
         terminal.requiresLeftFist = true
+        terminal.isASLTReference = true
         return [arm, start, finish, cancel, discord, terminal]
     }()
     var wisprToggleShortcut = "fn+space"
@@ -32,12 +34,16 @@ struct AppSettings: Codable {
     @Published private(set) var trainingID: UUID?
     @Published private(set) var trainingCountdown = 0
     @Published private(set) var recording = false
+    @Published private(set) var skeletons: [HandSkeleton] = []
+    @Published private(set) var cameraImageSize = CGSize(width: 4, height: 3)
 
     private let camera = CameraService()
+    var previewSession: AVCaptureSession { camera.previewSession }
     private var recent: [[Double]] = []
     private var recordingFrames: [[Double]] = []
     private var lastMatchAt = Date.distantPast
     private var lastMatchPose: [Double]?
+    private var aslTHoldStart: Date?
     private var wisprActive = false
     private let settingsURL: URL
 
@@ -46,7 +52,12 @@ struct AppSettings: Codable {
             .appendingPathComponent("Library/Application Support/AgentBending", isDirectory: true)
         settingsURL = directory.appendingPathComponent("settings.json")
         settings = (try? Data(contentsOf: settingsURL)).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) } ?? AppSettings()
-        camera.onSample = { [weak self] sample in self?.receive(sample) }
+        camera.onFrame = { [weak self] sample, skeletons, imageSize in
+            guard let self, self.tracking else { return }
+            self.skeletons = skeletons
+            if self.cameraImageSize != imageSize { self.cameraImageSize = imageSize }
+            self.receive(sample)
+        }
         camera.onError = { [weak self] error in self?.status = error }
     }
 
@@ -64,7 +75,9 @@ struct AppSettings: Codable {
         recording = false
         trainingID = nil
         recent.removeAll()
+        aslTHoldStart = nil
         handSeen = false
+        skeletons = []
         status = "Stopped"
     }
 
@@ -146,6 +159,7 @@ struct AppSettings: Codable {
         guard let sample else {
             recent.removeAll()
             lastMatchPose = nil
+            aslTHoldStart = nil
             if recording { recordingFrames.removeAll() }
             return
         }
@@ -159,12 +173,32 @@ struct AppSettings: Codable {
         guard trainingID == nil else { return }
         recent.append(sample.features)
         if recent.count > 30 { recent.removeFirst() }
+        let rightHand = skeletons.first(where: { $0.handedness == "Right" }) ?? skeletons.first
+        let tFeedback = ASLTCoach.evaluate(rightHand)
+        let looksLikeT = tFeedback.fingersCurled && tFeedback.thumbInGap
+        let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        if armed && sample.leftFist && looksLikeT && lastMatchPose == nil,
+           let genericT = settings.gestures.first(where: {
+               $0.isASLTReference && $0.examples.count < 3 &&
+               ($0.appFilter.isEmpty || $0.appFilter.localizedCaseInsensitiveCompare(appName) == .orderedSame)
+           }) {
+            if let start = aslTHoldStart, Date().timeIntervalSince(start) >= 0.8 {
+                aslTHoldStart = nil
+                lastMatchAt = Date()
+                lastMatchPose = sample.features
+                recent.removeAll()
+                run(genericT)
+                return
+            }
+            if aslTHoldStart == nil { aslTHoldStart = Date() }
+        } else {
+            aslTHoldStart = nil
+        }
         guard recent.count >= 18, lastMatchPose == nil,
               Date().timeIntervalSince(lastMatchAt) > 1.25 else { return }
         let window = Array(recent.suffix(24))
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
-        guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, leftFist: sample.leftFist, app: appName) else { return }
+        guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, leftFist: sample.leftFist, app: appName, aslTMatch: looksLikeT) else { return }
         lastMatchAt = Date()
         lastMatchPose = sample.features
         recent.removeAll()

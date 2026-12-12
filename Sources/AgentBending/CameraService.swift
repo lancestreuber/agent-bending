@@ -3,10 +3,11 @@ import Vision
 import Foundation
 
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
-    var onSample: ((HandSample?) -> Void)?
+    var onFrame: ((HandSample?, [HandSkeleton], CGSize) -> Void)?
     var onError: ((String) -> Void)?
 
     private let session = AVCaptureSession()
+    var previewSession: AVCaptureSession { session }
     private let captureQueue = DispatchQueue(label: "agentbending.capture")
     private var lastFrame = 0.0
     private var active = false
@@ -77,7 +78,9 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             let left = hands.first(where: { $0.chirality == .left && $0 !== right })
             let fist = left.map(Self.isFist) ?? false
             let sample = right.flatMap { Self.makeSample($0, leftFist: fist) }
-            DispatchQueue.main.async { [weak self] in self?.onSample?(sample) }
+            let skeletons = hands.map(Self.makeSkeleton)
+            let imageSize = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+            DispatchQueue.main.async { [weak self] in self?.onFrame?(sample, skeletons, imageSize) }
         } catch {
             report("Hand tracking failed: \(error.localizedDescription)")
         }
@@ -90,6 +93,16 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         .ringMCP, .ringPIP, .ringDIP, .ringTip,
         .littleMCP, .littlePIP, .littleDIP, .littleTip
     ]
+
+    private static func makeSkeleton(_ hand: VNHumanHandPoseObservation) -> HandSkeleton {
+        HandSkeleton(
+            points: joints.map { joint in
+                guard let point = try? hand.recognizedPoint(joint), point.confidence >= 0.2 else { return nil }
+                return point.location
+            },
+            handedness: hand.chirality == .left ? "Left" : hand.chirality == .right ? "Right" : "Hand"
+        )
+    }
 
     private static func makeSample(_ hand: VNHumanHandPoseObservation, leftFist: Bool) -> HandSample? {
         guard let points = try? joints.map({ try hand.recognizedPoint($0) }),

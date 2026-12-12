@@ -1,4 +1,10 @@
 import Foundation
+import CoreGraphics
+
+struct HandSkeleton {
+    let points: [CGPoint?]
+    let handedness: String
+}
 
 struct HandSample: Codable {
     let features: [Double]
@@ -12,8 +18,28 @@ struct GestureTemplate: Codable, Identifiable {
     var argument: String = ""
     var appFilter: String = ""
     var requiresLeftFist: Bool = false
+    var isASLTReference: Bool = false
     var threshold: Double = 0.24
     var examples: [[[Double]]] = []
+}
+
+extension GestureTemplate {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, action, argument, appFilter, requiresLeftFist, isASLTReference, threshold, examples
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        action = try values.decode(GestureAction.self, forKey: .action)
+        argument = try values.decode(String.self, forKey: .argument)
+        appFilter = try values.decode(String.self, forKey: .appFilter)
+        requiresLeftFist = try values.decode(Bool.self, forKey: .requiresLeftFist)
+        isASLTReference = try values.decodeIfPresent(Bool.self, forKey: .isASLTReference) ?? false
+        threshold = try values.decode(Double.self, forKey: .threshold)
+        examples = try values.decode([[[Double]]].self, forKey: .examples)
+    }
 }
 
 enum GestureAction: String, Codable, CaseIterable, Identifiable {
@@ -75,10 +101,11 @@ enum GestureMatcher {
         return sqrt(sum / Double(a.count * width))
     }
 
-    static func bestMatch(_ sequence: [[Double]], templates: [GestureTemplate], leftFist: Bool, app: String) -> GestureTemplate? {
+    static func bestMatch(_ sequence: [[Double]], templates: [GestureTemplate], leftFist: Bool, app: String, aslTMatch: Bool = true) -> GestureTemplate? {
         let candidates = templates.compactMap { template -> (GestureTemplate, Double)? in
             guard template.examples.count >= 3,
-                  !template.requiresLeftFist || leftFist,
+                  (!template.requiresLeftFist || leftFist),
+                  (!template.isASLTReference || aslTMatch),
                   template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
             let score = template.examples.map { distance(sequence, $0) }.min() ?? .infinity
             return score <= template.threshold ? (template, score) : nil

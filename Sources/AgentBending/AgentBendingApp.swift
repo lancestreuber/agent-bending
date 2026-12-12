@@ -93,6 +93,9 @@ private struct StudioView: View {
     @State private var selection: UUID?
 
     private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
+    private var aslTFeedback: ASLTFeedback {
+        ASLTCoach.evaluate(model.skeletons.first(where: { $0.handedness == "Right" }) ?? model.skeletons.first)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -135,7 +138,46 @@ private struct StudioView: View {
             .frame(width: 230)
             .padding()
             Divider()
-            ScrollView {
+            VStack(spacing: 0) {
+                ZStack {
+                    Color.black
+                    if model.tracking {
+                        CameraPreview(session: model.previewSession)
+                        SkeletonOverlay(skeletons: model.skeletons, imageSize: model.cameraImageSize)
+                    } else {
+                        Text("Start the camera to see your hands here.")
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+                .frame(height: 250)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding([.top, .horizontal], 16)
+                HStack {
+                    Text("Hand tracking: \(model.skeletons.count) visible")
+                    Spacer()
+                    Text("Cyan: right · Yellow: left")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
+                if let index = selectedIndex, model.settings.gestures[index].isASLTReference {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("ASL T: \(aslTFeedback.summary)")
+                        HStack {
+                            Text(aslTFeedback.fingersCurled ? "✓ Fist" : "○ Curl fingers")
+                            Text(aslTFeedback.thumbInGap ? "✓ Thumb in gap" : "○ Move thumb between index and middle")
+                            Spacer()
+                            Link("Reference", destination: URL(string: "https://deafchildren.org/wp-content/uploads/2019/06/ASL-Alphabet-ASDC.pdf")!)
+                        }
+                        .font(.caption)
+                        Text("The camera shows a flat view, so this check cannot confirm thumb depth.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                }
+                ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let index = selectedIndex {
                         editor(index)
@@ -163,6 +205,7 @@ private struct StudioView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }
@@ -180,6 +223,7 @@ private struct StudioView: View {
         }
         TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
         Toggle("Require left fist while right hand gestures", isOn: gestureBinding(index, \.requiresLeftFist))
+        Toggle("Check against the ASL T handshape", isOn: gestureBinding(index, \.isASLTReference))
         HStack {
             Text("Match tolerance")
             Slider(value: gestureBinding(index, \.threshold), in: 0.08...0.45)
