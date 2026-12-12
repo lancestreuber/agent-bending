@@ -2,6 +2,11 @@ import AVFoundation
 import Vision
 import Foundation
 
+struct CameraOption: Identifiable {
+    let id: String
+    let name: String
+}
+
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onFrame: ((HandSample?, [HandSkeleton], CGSize) -> Void)?
     var onError: ((String) -> Void)?
@@ -11,6 +16,31 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let captureQueue = DispatchQueue(label: "agentbending.capture")
     private var lastFrame = 0.0
     private var active = false
+    private var selectedDeviceID = ""
+
+    private static func discoverDevices() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .continuityCamera, .external],
+            mediaType: .video,
+            position: .unspecified
+        ).devices
+    }
+
+    static func availableCameras() -> [CameraOption] {
+        discoverDevices().map { CameraOption(id: $0.uniqueID, name: $0.localizedName) }
+    }
+
+    func selectDevice(_ id: String) {
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            self.selectedDeviceID = id
+            if self.session.isRunning {
+                self.active = false
+                self.session.stopRunning()
+                self.configureAndStart()
+            }
+        }
+    }
 
     func start() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -37,10 +67,10 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             guard let self else { return }
             if self.session.isRunning { return }
             self.session.beginConfiguration()
-            self.session.sessionPreset = .medium
             self.session.inputs.forEach { self.session.removeInput($0) }
             self.session.outputs.forEach { self.session.removeOutput($0) }
-            guard let camera = AVCaptureDevice.default(for: .video),
+            let chosen = self.selectedDeviceID.isEmpty ? nil : Self.discoverDevices().first(where: { $0.uniqueID == self.selectedDeviceID })
+            guard let camera = chosen ?? AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: camera),
                   self.session.canAddInput(input) else {
                 self.session.commitConfiguration()
@@ -48,6 +78,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 return
             }
             self.session.addInput(input)
+            if self.session.canSetSessionPreset(.hd1280x720) {
+                self.session.sessionPreset = .hd1280x720
+            } else {
+                self.session.sessionPreset = .high
+            }
             let output = AVCaptureVideoDataOutput()
             output.alwaysDiscardsLateVideoFrames = true
             output.setSampleBufferDelegate(self, queue: self.captureQueue)

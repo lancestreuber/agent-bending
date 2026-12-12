@@ -18,6 +18,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSCameraUsageDescription</key><string>Agent Bending uses your camera to recognize hand gestures locally.</string>
+<key>NSCameraUseContinuityCameraDeviceType</key><true/>
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"

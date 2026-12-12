@@ -13,14 +13,14 @@ import CoreFoundation
     func show() {
         if controller == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 920, height: 650),
+                contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
             window.title = "Gesture Studio"
             window.identifier = NSUserInterfaceItemIdentifier("AgentBendingGestureStudio")
-            window.minSize = NSSize(width: 820, height: 570)
+            window.minSize = NSSize(width: 900, height: 620)
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.contentView = NSHostingView(rootView: StudioView(model: AppRuntime.model))
@@ -91,6 +91,7 @@ private struct StudioMenuButton: View {
 private struct StudioView: View {
     @ObservedObject var model: AppModel
     @State private var selection: UUID?
+    @State private var previewExpanded = true
 
     private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
     private var aslTFeedback: ASLTFeedback {
@@ -149,9 +150,27 @@ private struct StudioView: View {
                             .foregroundStyle(.white.opacity(0.8))
                     }
                 }
-                .frame(height: 250)
+                .frame(height: previewExpanded ? 430 : 250)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .padding([.top, .horizontal], 16)
+                HStack {
+                    Picker("Camera", selection: Binding(
+                        get: { model.settings.selectedCameraID },
+                        set: { model.selectCamera($0) }
+                    )) {
+                        Text("Automatic").tag("")
+                        ForEach(model.cameraOptions) { option in
+                            Text(option.name).tag(option.id)
+                        }
+                    }
+                    .frame(maxWidth: 360)
+                    Button("Refresh") { model.refreshCameras() }
+                    Spacer()
+                    Button(previewExpanded ? "Smaller view" : "Wider view") { previewExpanded.toggle() }
+                }
+                .font(.caption)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
                 HStack {
                     Text("Hand tracking: \(model.skeletons.count) visible")
                     Spacer()
@@ -160,7 +179,6 @@ private struct StudioView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 20)
-                .padding(.vertical, 6)
                 if let index = selectedIndex, model.settings.gestures[index].isASLTReference {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("ASL T: \(aslTFeedback.summary)")

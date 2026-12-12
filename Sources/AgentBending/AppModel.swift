@@ -23,6 +23,21 @@ struct AppSettings: Codable {
     }()
     var wisprToggleShortcut = "fn+space"
     var wisprCancelShortcut = "escape"
+    var selectedCameraID = ""
+}
+
+extension AppSettings {
+    private enum CodingKeys: String, CodingKey {
+        case gestures, wisprToggleShortcut, wisprCancelShortcut, selectedCameraID
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        gestures = try values.decode([GestureTemplate].self, forKey: .gestures)
+        wisprToggleShortcut = try values.decode(String.self, forKey: .wisprToggleShortcut)
+        wisprCancelShortcut = try values.decode(String.self, forKey: .wisprCancelShortcut)
+        selectedCameraID = try values.decodeIfPresent(String.self, forKey: .selectedCameraID) ?? ""
+    }
 }
 
 @MainActor final class AppModel: ObservableObject {
@@ -36,6 +51,7 @@ struct AppSettings: Codable {
     @Published private(set) var recording = false
     @Published private(set) var skeletons: [HandSkeleton] = []
     @Published private(set) var cameraImageSize = CGSize(width: 4, height: 3)
+    @Published private(set) var cameraOptions: [CameraOption] = []
 
     private let camera = CameraService()
     var previewSession: AVCaptureSession { camera.previewSession }
@@ -52,6 +68,8 @@ struct AppSettings: Codable {
             .appendingPathComponent("Library/Application Support/AgentBending", isDirectory: true)
         settingsURL = directory.appendingPathComponent("settings.json")
         settings = (try? Data(contentsOf: settingsURL)).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) } ?? AppSettings()
+        cameraOptions = CameraService.availableCameras()
+        camera.selectDevice(settings.selectedCameraID)
         camera.onFrame = { [weak self] sample, skeletons, imageSize in
             guard let self, self.tracking else { return }
             self.skeletons = skeletons
@@ -82,6 +100,16 @@ struct AppSettings: Codable {
     }
 
     func toggleTracking() { tracking ? stop() : start() }
+
+    func refreshCameras() { cameraOptions = CameraService.availableCameras() }
+
+    func selectCamera(_ id: String) {
+        settings.selectedCameraID = id
+        save()
+        skeletons = []
+        status = tracking ? "Switching camera…" : "Camera selected"
+        camera.selectDevice(id)
+    }
 
     func toggleArmed() {
         guard tracking else { return }
@@ -154,7 +182,9 @@ struct AppSettings: Codable {
 
     private func receive(_ sample: HandSample?) {
         guard tracking else { return }
-        if status == "Starting camera…" { status = "Watching, disarmed" }
+        if status == "Starting camera…" || status == "Switching camera…" {
+            status = armed ? "Armed" : "Watching, disarmed"
+        }
         handSeen = sample != nil
         guard let sample else {
             recent.removeAll()
