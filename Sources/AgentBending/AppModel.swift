@@ -74,6 +74,7 @@ extension AppSettings {
     private var recordingFrames: [[Double]] = []
     private var recordingTimer: Timer?
     private var recordingStartedAt: Date?
+    private var recordingWindowSeconds = 2.0
     private var recordingMissingFrames = 0
     private var recordingInvalidReason: String?
     private var trainingSession: UUID?
@@ -264,6 +265,10 @@ extension AppSettings {
         pendingMatchID = nil
         pendingMatchCount = 0
         trainingID = id
+        let template = settings.gestures.first(where: { $0.id == id })!
+        let maximum = min(4.0, max(0.75, template.captureSeconds))
+        let knownHold = template.motion == .hold || (template.motion == .automatic && !template.examples.isEmpty && !GestureMatcher.isDynamic(template))
+        recordingWindowSeconds = knownHold ? min(maximum, 0.7) : maximum
         trainingCountdown = 3
         status = "Get ready: 3"
         let session = UUID()
@@ -300,7 +305,7 @@ extension AppSettings {
                     timer.invalidate()
                     return
                 }
-                self.recordingProgress = min(1, Date().timeIntervalSince(started) / 1.5)
+                self.recordingProgress = min(1, Date().timeIntervalSince(started) / self.recordingWindowSeconds)
                 if self.recordingProgress >= 1 { self.finishRecording(session) }
             }
         }
@@ -317,14 +322,21 @@ extension AppSettings {
         recent.removeAll()
         pendingMatchID = nil
         pendingMatchCount = 0
-        guard recordingInvalidReason == nil, recordingFrames.count >= 8,
-              let index = settings.gestures.firstIndex(where: { $0.id == id }) else {
+        guard recordingInvalidReason == nil,
+              let index = settings.gestures.firstIndex(where: { $0.id == id }),
+              recordingFrames.count >= (GestureMatcher.isDynamic(settings.gestures[index]) ? 8 : 4) else {
             let message = recordingInvalidReason ?? "Not enough clear hand frames. Try again."
             status = message
             recordingResult = RecordingResult(gestureID: id, succeeded: false, message: message)
             return
         }
-        settings.gestures[index].examples.append(GestureMatcher.resample(recordingFrames))
+        guard let example = GestureMatcher.prepareExample(recordingFrames, motion: settings.gestures[index].motion) else {
+            let message = "No clear movement was captured. Try again, or choose Hold for a static pose."
+            status = message
+            recordingResult = RecordingResult(gestureID: id, succeeded: false, message: message)
+            return
+        }
+        settings.gestures[index].examples.append(example)
         guard save() else {
             settings.gestures[index].examples.removeLast()
             recordingResult = RecordingResult(gestureID: id, succeeded: false, message: "Could not save the example. Try again.")
@@ -372,18 +384,18 @@ extension AppSettings {
         }
         guard trainingID == nil else { return }
         recent.append(sample)
-        if recent.count > 30 { recent.removeFirst() }
+        if recent.count > 60 { recent.removeFirst() }
         let rightHand = skeletons.first(where: { $0.handedness == "Right" }) ?? skeletons.first
         let tFeedback = ASLTCoach.evaluate(rightHand)
         let looksLikeT = tFeedback.fingersCurled && tFeedback.thumbInGap
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
-            let current = GestureMatcher.indicators(Array(recent.suffix(24)), templates: settings.gestures, app: appName, aslTMatch: looksLikeT, ignoreAppFilter: studioOpen)
+            let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, aslTMatch: looksLikeT, ignoreAppFilter: studioOpen)
             updateIndicators(current)
             lastIndicatorAt = Date()
         }
-        guard !studioOpen, recent.count >= 8 else { return }
-        let window = Array(recent.suffix(24))
+        guard !studioOpen, recent.count >= 4 else { return }
+        let window = recent
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
         guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName, aslTMatch: looksLikeT) else {
             pendingMatchID = nil

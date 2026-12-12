@@ -321,7 +321,15 @@ private struct StudioView: View {
         Picker("Gesture motion", selection: gestureBinding(index, \.motion)) {
             ForEach(GestureMotion.allCases) { motion in Text(motion.rawValue).tag(motion) }
         }
-        Text("Auto detects movement from your recordings. Choose Movement to keep a completed gesture green briefly, or Hold for a static pose.")
+        Text("Choose Hold for a handshape such as an open palm. Choose Movement for a swipe or an opening motion. Auto uses the strongest part of each recording.")
+            .font(.caption).foregroundStyle(.secondary)
+        HStack {
+            Text("Recording window")
+            Slider(value: gestureBinding(index, \.captureSeconds), in: 0.75...4.0, step: 0.25)
+            Text("\(model.settings.gestures[index].captureSeconds.formatted(.number.precision(.fractionLength(2))))s")
+                .monospacedDigit().frame(width: 48)
+        }
+        Text("This is the maximum for movements. Hold gestures capture a brief pose after the countdown. Movement examples discard quiet time before and after the motion.")
             .font(.caption).foregroundStyle(.secondary)
         HStack {
             Text("Match tolerance")

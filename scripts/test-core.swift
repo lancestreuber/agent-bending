@@ -19,7 +19,7 @@ import Foundation
         var lateFist = relaxedLeft
         lateFist[23] = HandSample(features: right, leftFeatures: left, leftFist: true)
         var missingSecondHand = twoHands
-        missingSecondHand[10] = HandSample(features: right, leftFeatures: nil, leftFist: false)
+        missingSecondHand[20] = HandSample(features: right, leftFeatures: nil, leftFist: false)
         precondition(GestureMatcher.bestMatch(oneHand, templates: [template], app: "Brave Browser") == nil)
         precondition(GestureMatcher.bestMatch(relaxedLeft, templates: [template], app: "Brave Browser") == nil)
         precondition(GestureMatcher.bestMatch(lateFist, templates: [template], app: "Brave Browser") == nil)
@@ -43,7 +43,7 @@ import Foundation
         solo.examples.append(oneHand.map(\.features))
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") != nil)
         precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .green)
-        let nearHand = Array(repeating: HandSample(features: [0.33, 0.33, 0.3, 0.4], leftFeatures: nil, leftFist: false), count: 24)
+        let nearHand = Array(repeating: HandSample(features: [0.21, 0.21, 0.3, 0.4], leftFeatures: nil, leftFist: false), count: 24)
         precondition(GestureMatcher.bestMatch(nearHand, templates: [solo], app: "Brave Browser") == nil)
         precondition(GestureMatcher.indicators(nearHand, templates: [solo], app: "Brave Browser")[solo.id] == .yellow)
         precondition(GestureMatcher.indicators(twoHands, templates: [solo], app: "Brave Browser")[solo.id] == .green)
@@ -89,13 +89,31 @@ import Foundation
 
         var shortMotion = GestureTemplate(name: "Short swipe", action: .shortcut)
         shortMotion.motion = .movement
-        shortMotion.examples = Array(repeating: moving, count: 5)
-        let quickSamples = (0..<8).map { index -> HandSample in
+        func movingFrame(_ position: Double) -> [Double] {
             var features = Array(repeating: 0.0, count: 44)
-            features[42] = Double(index) * 1.1 / 7
-            return HandSample(features: features, leftFeatures: nil, leftFist: false)
+            features[42] = position
+            return features
         }
+        let recordedMotion = Array(repeating: movingFrame(0), count: 6)
+            + (0..<9).map { movingFrame(Double($0) * 0.275 / 8) }
+            + Array(repeating: movingFrame(0.275), count: 7)
+        let preparedMotion = GestureMatcher.prepareExample(recordedMotion, motion: .movement)!
+        shortMotion.examples = Array(repeating: preparedMotion, count: 5)
+        let quickFrames = Array(repeating: movingFrame(0), count: 3)
+            + (0..<7).map { movingFrame(Double($0) * 0.275 / 6) }
+            + Array(repeating: movingFrame(0.275), count: 5)
+        let quickSamples = quickFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
+        precondition(GestureMatcher.movementRange(quickFrames, requireCompletion: true) != nil)
         precondition(GestureMatcher.bestMatch(quickSamples, templates: [shortMotion], app: "Brave Browser") != nil)
+        precondition(GestureMatcher.bestMatch(Array(quickSamples.dropLast(5)), templates: [shortMotion], app: "Brave Browser") == nil)
+
+        var held = GestureTemplate(name: "Open palm", action: .shortcut)
+        held.motion = .hold
+        let open = HandSample(features: [0.6, 0.6, 0.3, 0.4], leftFeatures: nil, leftFist: false)
+        let heldRecording = Array(repeating: right, count: 5) + Array(repeating: open.features, count: 9)
+        held.examples = Array(repeating: GestureMatcher.prepareExample(heldRecording, motion: .hold)!, count: 5)
+        precondition(GestureMatcher.bestMatch(Array(repeating: open, count: 3), templates: [held], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.bestMatch(Array(repeating: open, count: 4), templates: [held], app: "Brave Browser") != nil)
 
         var points = Array<CGPoint?>(repeating: nil, count: 21)
         points[0] = CGPoint(x: 0.5, y: 0.2)

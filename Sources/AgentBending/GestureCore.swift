@@ -30,13 +30,14 @@ struct GestureTemplate: Codable, Identifiable {
     var requiresTwoHands: Bool = false
     var isASLTReference: Bool = false
     var motion: GestureMotion = .automatic
+    var captureSeconds: Double = 2.0
     var threshold: Double = 0.18
     var examples: [[[Double]]] = []
 }
 
 extension GestureTemplate {
     private enum CodingKeys: String, CodingKey {
-        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, isASLTReference, motion, threshold, examples
+        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, isASLTReference, motion, captureSeconds, threshold, examples
     }
 
     init(from decoder: Decoder) throws {
@@ -50,6 +51,7 @@ extension GestureTemplate {
         requiresTwoHands = try values.decodeIfPresent(Bool.self, forKey: .requiresTwoHands) ?? requiresLeftFist
         isASLTReference = try values.decodeIfPresent(Bool.self, forKey: .isASLTReference) ?? false
         motion = try values.decodeIfPresent(GestureMotion.self, forKey: .motion) ?? .automatic
+        captureSeconds = try values.decodeIfPresent(Double.self, forKey: .captureSeconds) ?? 1.5
         threshold = try values.decode(Double.self, forKey: .threshold)
         examples = try values.decode([[[Double]]].self, forKey: .examples)
     }
@@ -138,7 +140,7 @@ enum GestureMatcher {
         case .automatic:
             guard !template.examples.isEmpty else { return false }
             let distances = template.examples.map(motionMagnitude).sorted()
-            return distances[distances.count / 2] >= 0.5
+            return distances[distances.count / 2] >= 0.3
         }
     }
 
@@ -151,6 +153,75 @@ enum GestureMatcher {
             let pose = poseDistance(first, frame)
             return max(maximum, travel, pose)
         }
+    }
+
+    static func movementRange(_ sequence: [[Double]], requireCompletion: Bool, normalized: Bool = false) -> Range<Int>? {
+        guard sequence.count >= 5, let first = sequence.first, first.count >= 4 else { return nil }
+        let wrist = first.count == 88 ? 42 : first.count - 2
+        var bursts: [(start: Int, end: Int, strength: Double)] = []
+        for index in 1..<sequence.count {
+            let previous = sequence[index - 1]
+            let current = sequence[index]
+            guard previous.count == first.count, current.count == first.count else { continue }
+            let travel = hypot(current[wrist] - previous[wrist], current[wrist + 1] - previous[wrist + 1]) * (normalized ? 1 : 4)
+            let activity = max(travel, poseDistance(previous, current))
+            guard activity >= (normalized ? 0.025 : 0.06) else { continue }
+            if let last = bursts.indices.last, index - bursts[last].end <= 4 {
+                bursts[last].end = index
+                bursts[last].strength += activity
+            } else {
+                bursts.append((max(0, index - 1), index, activity))
+            }
+        }
+        guard let burst = requireCompletion ? bursts.last : bursts.max(by: { $0.strength < $1.strength }),
+              !requireCompletion || sequence.count - 1 - burst.end >= 3 else { return nil }
+        let range = max(0, burst.start - 1)..<min(sequence.count, burst.end + 2)
+        let segment = Array(sequence[range])
+        guard range.count >= 4,
+              motionMagnitude(normalized ? segment : resample(segment)) >= 0.18 else { return nil }
+        return range
+    }
+
+    static func prepareExample(_ sequence: [[Double]], motion: GestureMotion) -> [[Double]]? {
+        guard sequence.count >= (motion == .movement ? 8 : 4) else { return nil }
+        if motion != .hold, let range = movementRange(sequence, requireCompletion: false) {
+            return resample(Array(sequence[range]))
+        }
+        guard motion != .movement else { return nil }
+        return resample(Array(sequence.suffix(8)))
+    }
+
+    static func staticDistance(_ current: [[Double]], _ example: [[Double]]) -> Double {
+        guard let width = current.first?.count, width >= 4,
+              current.count >= 4, example.count >= 4,
+              current.allSatisfy({ $0.count == width }), example.allSatisfy({ $0.count == width }) else { return .infinity }
+        let live = Array(current.suffix(6))
+        let saved = Array(example.suffix(6))
+        let excluded: Set<Int> = width == 88 ? [42, 43, 86, 87] : [width - 2, width - 1]
+        var sum = 0.0
+        var count = 0
+        for index in 0..<width where !excluded.contains(index) {
+            let a = live.map { $0[index] }.sorted()
+            let b = saved.map { $0[index] }.sorted()
+            let difference = a[a.count / 2] - b[b.count / 2]
+            sum += difference * difference
+            count += 1
+        }
+        return count > 0 ? sqrt(sum / Double(count)) : .infinity
+    }
+
+    static func movementDistance(_ current: [[Double]], _ example: [[Double]]) -> Double {
+        let live = resample(current)
+        let saved = trimmedSavedMovement(example)
+        guard live.count == saved.count, let width = live.first?.count,
+              saved.allSatisfy({ $0.count == width }) else { return .infinity }
+        let sum = zip(live, saved).reduce(0.0) { total, frames in
+            total + zip(frames.0, frames.1).reduce(0.0) { subtotal, values in
+                let difference = values.0 - values.1
+                return subtotal + difference * difference
+            }
+        }
+        return sqrt(sum / Double(live.count * width))
     }
     static func poseDistance(_ lhs: [Double], _ rhs: [Double]) -> Double {
         guard lhs.count == rhs.count, lhs.count >= 4 else { return .infinity }
@@ -176,14 +247,35 @@ enum GestureMatcher {
             }
             return result
         }
-        guard sequence.count > 1 else { return Array(repeating: normalized[0], count: count) }
+        return interpolate(normalized, count: count)
+    }
+
+    private static func interpolate(_ sequence: [[Double]], count: Int) -> [[Double]] {
+        guard let first = sequence.first else { return [] }
+        guard sequence.count > 1 else { return Array(repeating: first, count: count) }
         return (0..<count).map { index in
-            let position = Double(index) * Double(normalized.count - 1) / Double(count - 1)
+            let position = Double(index) * Double(sequence.count - 1) / Double(count - 1)
             let lower = Int(position)
-            let upper = min(lower + 1, normalized.count - 1)
+            let upper = min(lower + 1, sequence.count - 1)
             let fraction = position - Double(lower)
-            return zip(normalized[lower], normalized[upper]).map { $0 + ($1 - $0) * fraction }
+            return zip(sequence[lower], sequence[upper]).map { $0 + ($1 - $0) * fraction }
         }
+    }
+
+    private static func trimmedSavedMovement(_ example: [[Double]]) -> [[Double]] {
+        guard let first = example.first else { return [] }
+        let range = movementRange(example, requireCompletion: false, normalized: true) ?? 0..<example.count
+        var trimmed = Array(example[range])
+        let wrists = first.count == 88 ? [42, 86] : [first.count - 2]
+        for wrist in wrists where wrist >= 0 && wrist + 1 < first.count {
+            let originX = trimmed[0][wrist]
+            let originY = trimmed[0][wrist + 1]
+            for index in trimmed.indices {
+                trimmed[index][wrist] -= originX
+                trimmed[index][wrist + 1] -= originY
+            }
+        }
+        return interpolate(trimmed, count: 12)
     }
 
     static func distance(_ lhs: [[Double]], _ rhs: [[Double]]) -> Double {
@@ -207,15 +299,17 @@ enum GestureMatcher {
         templates.compactMap { template -> (GestureTemplate, Double)? in
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
             let dynamic = isDynamic(template)
-            let window = Array(samples.suffix(dynamic ? 12 : 24))
+            let history = Array(samples.suffix(dynamic ? 60 : 4))
+            let range = dynamic ? movementRange(history.map(\.features), requireCompletion: true) : nil
+            let window = dynamic ? (range.map { Array(history[$0]) } ?? []) : history
             guard template.examples.count >= minimumExamples,
-                  window.count >= (dynamic ? 8 : 18),
+                  window.count >= 4,
                   (!twoHands || window.allSatisfy({ $0.leftFeatures != nil })),
                   (!template.requiresLeftFist || window.allSatisfy(\.leftFist)),
                   (!template.isASLTReference || aslTMatch),
                   ignoreAppFilter || template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
             let sequence = window.compactMap { $0.combinedFeatures(twoHands: twoHands) }
-            let scores = template.examples.map { distance(sequence, $0) }.sorted()
+            let scores = template.examples.map { dynamic ? movementDistance(sequence, $0) : staticDistance(sequence, $0) }.sorted()
             let score = scores[min(2, scores.count - 1)]
             return (template, score)
         }
