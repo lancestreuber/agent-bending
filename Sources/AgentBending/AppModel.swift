@@ -27,6 +27,7 @@ struct AppSettings: Codable {
     var wisprToggleShortcut = "fn+space"
     var wisprCancelShortcut = "escape"
     var practiceMode = true
+    var autoArmOnStart = true
 }
 
 struct RecordingResult {
@@ -37,7 +38,7 @@ struct RecordingResult {
 
 extension AppSettings {
     private enum CodingKeys: String, CodingKey {
-        case gestures, wisprToggleShortcut, wisprCancelShortcut, practiceMode
+        case gestures, wisprToggleShortcut, wisprCancelShortcut, practiceMode, autoArmOnStart
     }
 
     init(from decoder: Decoder) throws {
@@ -46,6 +47,7 @@ extension AppSettings {
         wisprToggleShortcut = try values.decode(String.self, forKey: .wisprToggleShortcut)
         wisprCancelShortcut = try values.decode(String.self, forKey: .wisprCancelShortcut)
         practiceMode = try values.decodeIfPresent(Bool.self, forKey: .practiceMode) ?? true
+        autoArmOnStart = try values.decodeIfPresent(Bool.self, forKey: .autoArmOnStart) ?? true
     }
 }
 
@@ -75,8 +77,7 @@ extension AppSettings {
     private var recordingMissingFrames = 0
     private var recordingInvalidReason: String?
     private var trainingSession: UUID?
-    private var lastMatchAt = Date.distantPast
-    private var lastMatchPose: [Double]?
+    private var repeatGate = GestureRepeatGate()
     private var pendingMatchID: UUID?
     private var pendingMatchCount = 0
     private var wisprActive = false
@@ -108,6 +109,7 @@ extension AppSettings {
     func start() {
         guard !tracking else { return }
         tracking = true
+        armed = settings.autoArmOnStart && !studioOpen
         status = "Starting camera…"
         camera.start()
     }
@@ -129,6 +131,7 @@ extension AppSettings {
         recordingProgress = 0
         recordingResult = nil
         recent.removeAll()
+        repeatGate.reset()
         pendingMatchID = nil
         pendingMatchCount = 0
         handSeen = false
@@ -143,6 +146,7 @@ extension AppSettings {
         guard tracking, !studioOpen else { return }
         armed.toggle()
         recent.removeAll()
+        repeatGate.reset()
         pendingMatchID = nil
         pendingMatchCount = 0
         status = armed ? "Armed" : "Watching, disarmed"
@@ -157,24 +161,30 @@ extension AppSettings {
         recent.removeAll()
         pendingMatchID = nil
         pendingMatchCount = 0
-        lastMatchPose = nil
+        repeatGate.reset()
         status = "Studio practice: commands paused"
     }
 
     func studioDidClose() {
         studioOpen = false
-        armed = false
+        armed = tracking && settings.autoArmOnStart
         recent.removeAll()
         pendingMatchID = nil
         pendingMatchCount = 0
-        lastMatchPose = nil
-        status = tracking ? "Watching, disarmed" : "Stopped"
+        repeatGate.reset()
+        status = tracking ? (armed ? "Armed" : "Watching, disarmed") : "Stopped"
     }
 
     func setPracticeMode(_ enabled: Bool) {
         settings.practiceMode = enabled
         save()
         status = studioOpen ? "Studio practice: commands paused" : enabled ? "Practice mode: commands paused" : "Live commands enabled"
+    }
+
+    func setAutoArm(_ enabled: Bool) {
+        settings.autoArmOnStart = enabled
+        save()
+        if studioOpen { status = "Studio practice: commands paused" }
     }
 
     @discardableResult func save() -> Bool {
@@ -208,6 +218,7 @@ extension AppSettings {
         dynamicGreenUntil = [:]
         rawIndicators = [:]
         recent.removeAll()
+        repeatGate.reset()
         pendingMatchID = nil
         status = "Gesture bindings reloaded"
     }
@@ -249,6 +260,7 @@ extension AppSettings {
         dynamicGreenUntil = [:]
         rawIndicators = [:]
         recent.removeAll()
+        repeatGate.reset()
         pendingMatchID = nil
         pendingMatchCount = 0
         trainingID = id
@@ -326,6 +338,11 @@ extension AppSettings {
 
     private func receive(_ sample: HandSample?) {
         guard tracking else { return }
+        if repeatGate.observe(sample) {
+            recent.removeAll()
+            pendingMatchID = nil
+            pendingMatchCount = 0
+        }
         if status == "Starting camera…" || status == "Switching camera…" {
             status = studioOpen ? "Studio practice: commands paused" : armed ? "Armed" : "Watching, disarmed"
         }
@@ -333,7 +350,6 @@ extension AppSettings {
         guard let sample else {
             updateIndicators([:])
             recent.removeAll()
-            lastMatchPose = nil
             pendingMatchID = nil
             pendingMatchCount = 0
             if recording {
@@ -341,10 +357,6 @@ extension AppSettings {
                 if recordingMissingFrames >= 3 { recordingInvalidReason = "Hand tracking was lost. Try again." }
             }
             return
-        }
-        if let lastMatchPose,
-           GestureMatcher.poseDistance(lastMatchPose, sample.combinedFeatures(twoHands: lastMatchPose.count > sample.features.count) ?? []) > 0.35 {
-            self.lastMatchPose = nil
         }
         if recording {
             guard let template = settings.gestures.first(where: { $0.id == trainingID }) else { return }
@@ -370,11 +382,15 @@ extension AppSettings {
             updateIndicators(current)
             lastIndicatorAt = Date()
         }
-        guard !studioOpen, recent.count >= 18, lastMatchPose == nil,
-              Date().timeIntervalSince(lastMatchAt) > 1.25 else { return }
+        guard !studioOpen, recent.count >= 8 else { return }
         let window = Array(recent.suffix(24))
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
         guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName, aslTMatch: looksLikeT) else {
+            pendingMatchID = nil
+            pendingMatchCount = 0
+            return
+        }
+        guard repeatGate.permits(gesture, at: Date()) else {
             pendingMatchID = nil
             pendingMatchCount = 0
             return
@@ -384,8 +400,7 @@ extension AppSettings {
         guard pendingMatchCount >= 3 else { return }
         pendingMatchID = nil
         pendingMatchCount = 0
-        lastMatchAt = Date()
-        lastMatchPose = sample.combinedFeatures(twoHands: gesture.requiresTwoHands || gesture.requiresLeftFist)
+        repeatGate.didTrigger(gesture, sample: sample, at: Date())
         recent.removeAll()
         run(gesture)
     }
@@ -441,6 +456,12 @@ extension AppSettings {
         case .openApp:
             let name = gesture.argument.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { status = "Set an app name for \(gesture.name)"; return }
+            if let running = NSWorkspace.shared.runningApplications.first(where: {
+                $0.activationPolicy == .regular && $0.localizedName?.localizedCaseInsensitiveCompare(name) == .orderedSame
+            }) {
+                status = running.activate(options: [.activateAllWindows]) ? "Switched to \(name)" : "Could not activate \(name)"
+                return
+            }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             process.arguments = ["-a", name]

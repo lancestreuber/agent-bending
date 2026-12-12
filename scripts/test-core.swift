@@ -70,6 +70,33 @@ import Foundation
         precondition(!GestureMatcher.isDynamic(motionTemplate))
         precondition(try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(motionTemplate)).motion == .hold)
 
+        var repeatGate = GestureRepeatGate()
+        let started = Date()
+        precondition(repeatGate.permits(solo, at: started))
+        repeatGate.didTrigger(solo, sample: oneHand[0], at: started)
+        for _ in 0..<100 {
+            precondition(!repeatGate.observe(oneHand[0]))
+            precondition(!repeatGate.permits(solo, at: started.addingTimeInterval(10)))
+        }
+        let released = HandSample(features: [1, 1, 0.3, 0.4], leftFeatures: nil, leftFist: false)
+        for _ in 0..<5 { precondition(!repeatGate.observe(released)) }
+        precondition(repeatGate.observe(released))
+        precondition(repeatGate.permits(solo, at: started.addingTimeInterval(10)))
+        motionTemplate.motion = .movement
+        repeatGate.didTrigger(motionTemplate, sample: oneHand[0], at: started)
+        precondition(!repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.2)))
+        precondition(repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.5)))
+
+        var shortMotion = GestureTemplate(name: "Short swipe", action: .shortcut)
+        shortMotion.motion = .movement
+        shortMotion.examples = Array(repeating: moving, count: 5)
+        let quickSamples = (0..<8).map { index -> HandSample in
+            var features = Array(repeating: 0.0, count: 44)
+            features[42] = Double(index) * 1.1 / 7
+            return HandSample(features: features, leftFeatures: nil, leftFist: false)
+        }
+        precondition(GestureMatcher.bestMatch(quickSamples, templates: [shortMotion], app: "Brave Browser") != nil)
+
         var points = Array<CGPoint?>(repeating: nil, count: 21)
         points[0] = CGPoint(x: 0.5, y: 0.2)
         points[4] = CGPoint(x: 0.47, y: 0.65)

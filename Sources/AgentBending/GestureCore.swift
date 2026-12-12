@@ -82,6 +82,54 @@ enum GestureIndicator {
     case green
 }
 
+struct GestureRepeatGate {
+    private var heldStaticID: UUID?
+    private var heldStaticPose: [Double]?
+    private var releaseFrames = 0
+    private var lastMovementAt: [UUID: Date] = [:]
+
+    mutating func reset() {
+        heldStaticID = nil
+        heldStaticPose = nil
+        releaseFrames = 0
+        lastMovementAt = [:]
+    }
+
+    mutating func observe(_ sample: HandSample?) -> Bool {
+        guard let heldStaticPose else { return false }
+        let current = sample?.combinedFeatures(twoHands: heldStaticPose.count > (sample?.features.count ?? 0))
+        if let current, GestureMatcher.poseDistance(heldStaticPose, current) <= 0.35 {
+            releaseFrames = 0
+        } else {
+            releaseFrames += 1
+            if releaseFrames >= 6 {
+                heldStaticID = nil
+                self.heldStaticPose = nil
+                releaseFrames = 0
+                return true
+            }
+        }
+        return false
+    }
+
+    func permits(_ template: GestureTemplate, at time: Date) -> Bool {
+        if GestureMatcher.isDynamic(template) {
+            return time.timeIntervalSince(lastMovementAt[template.id] ?? .distantPast) >= 0.35
+        }
+        return heldStaticID != template.id
+    }
+
+    mutating func didTrigger(_ template: GestureTemplate, sample: HandSample, at time: Date) {
+        if GestureMatcher.isDynamic(template) {
+            lastMovementAt[template.id] = time
+        } else {
+            heldStaticID = template.id
+            heldStaticPose = sample.combinedFeatures(twoHands: template.requiresTwoHands || template.requiresLeftFist)
+            releaseFrames = 0
+        }
+    }
+}
+
 enum GestureMatcher {
     static func isDynamic(_ template: GestureTemplate) -> Bool {
         switch template.motion {
@@ -158,13 +206,15 @@ enum GestureMatcher {
     private static func scored(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool, minimumExamples: Int, ignoreAppFilter: Bool) -> [(GestureTemplate, Double)] {
         templates.compactMap { template -> (GestureTemplate, Double)? in
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
+            let dynamic = isDynamic(template)
+            let window = Array(samples.suffix(dynamic ? 12 : 24))
             guard template.examples.count >= minimumExamples,
-                  samples.count >= 18,
-                  (!twoHands || samples.allSatisfy({ $0.leftFeatures != nil })),
-                  (!template.requiresLeftFist || samples.allSatisfy(\.leftFist)),
+                  window.count >= (dynamic ? 8 : 18),
+                  (!twoHands || window.allSatisfy({ $0.leftFeatures != nil })),
+                  (!template.requiresLeftFist || window.allSatisfy(\.leftFist)),
                   (!template.isASLTReference || aslTMatch),
                   ignoreAppFilter || template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
-            let sequence = samples.compactMap { $0.combinedFeatures(twoHands: twoHands) }
+            let sequence = window.compactMap { $0.combinedFeatures(twoHands: twoHands) }
             let scores = template.examples.map { distance(sequence, $0) }.sorted()
             let score = scores[min(2, scores.count - 1)]
             return (template, score)

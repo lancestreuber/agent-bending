@@ -249,6 +249,12 @@ private struct StudioView: View {
                         get: { model.settings.practiceMode },
                         set: { model.setPracticeMode($0) }
                     ))
+                    Toggle("Arm automatically when tracking starts", isOn: Binding(
+                        get: { model.settings.autoArmOnStart },
+                        set: { model.setAutoArm($0) }
+                    ))
+                    Text("Studio always pauses commands. When you close it, tracking resumes armed if this setting is on.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
