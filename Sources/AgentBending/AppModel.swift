@@ -141,6 +141,7 @@ struct AppSettings: Codable {
 
     private func receive(_ sample: HandSample?) {
         guard tracking else { return }
+        if status == "Starting camera…" { status = "Watching, disarmed" }
         handSeen = sample != nil
         guard let sample else {
             recent.removeAll()

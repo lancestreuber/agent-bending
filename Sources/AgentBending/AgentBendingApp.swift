@@ -6,6 +6,39 @@ import CoreFoundation
     static let model = AppModel()
 }
 
+@MainActor private final class StudioWindow: NSObject, NSWindowDelegate {
+    static let shared = StudioWindow()
+    private var controller: NSWindowController?
+
+    func show() {
+        if controller == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 920, height: 650),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Gesture Studio"
+            window.identifier = NSUserInterfaceItemIdentifier("AgentBendingGestureStudio")
+            window.minSize = NSSize(width: 820, height: 570)
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.contentView = NSHostingView(rootView: StudioView(model: AppRuntime.model))
+            window.center()
+            controller = NSWindowController(window: window)
+        }
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate()
+        controller?.showWindow(nil)
+        controller?.window?.makeKeyAndOrderFront(nil)
+        controller?.window?.orderFrontRegardless()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+}
+
 @main struct AgentBendingApp: App {
     @ObservedObject private var model = AppRuntime.model
 
@@ -15,6 +48,12 @@ import CoreFoundation
             { _, _, _, _, _ in
                 DispatchQueue.main.async { AppRuntime.model.toggleTracking() }
             }, "dev.agentbending.toggle" as CFString, nil, .deliverImmediately
+        )
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async { StudioWindow.shared.show() }
+            }, "dev.agentbending.studio" as CFString, nil, .deliverImmediately
         )
         if CommandLine.arguments.contains("--start") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppRuntime.model.start() }
@@ -35,20 +74,12 @@ import CoreFoundation
                 NSApplication.shared.terminate(nil)
             }
         }
-        Window("Gesture Studio", id: "studio") {
-            StudioView(model: model)
-                .frame(minWidth: 820, minHeight: 570)
-        }
-        .defaultSize(width: 920, height: 650)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
     }
 }
 
 private struct StudioMenuButton: View {
-    @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("Open Gesture Studio…") { openWindow(id: "studio") }
+        Button("Open Gesture Studio…") { StudioWindow.shared.show() }
     }
 }
 
@@ -64,14 +95,22 @@ private struct StudioView: View {
                 Text("Gestures").font(.title2.bold())
                 Text(model.tracking ? (model.armed ? "Tracking · armed" : "Tracking · disarmed") : "Camera stopped")
                     .foregroundStyle(.secondary)
-                List(selection: $selection) {
+                List {
                     ForEach(model.settings.gestures) { gesture in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(gesture.name)
-                            Text("\(gesture.action.rawValue) · \(gesture.examples.count) samples")
-                                .font(.caption).foregroundStyle(.secondary)
+                        Button {
+                            selection = gesture.id
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(gesture.name)
+                                Text("\(gesture.action.rawValue) · \(gesture.examples.count) samples")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                            .background(selection == gesture.id ? Color.accentColor.opacity(0.18) : Color.clear)
+                            .cornerRadius(6)
                         }
-                        .tag(gesture.id)
+                        .buttonStyle(.plain)
                     }
                 }
                 HStack {
@@ -86,6 +125,7 @@ private struct StudioView: View {
                 Spacer()
                 Button(model.tracking ? "Stop camera" : "Start camera") { model.toggleTracking() }
                     .buttonStyle(.borderedProminent)
+                .accessibilityLabel(model.tracking ? "Stop camera" : "Start camera")
             }
             .frame(width: 230)
             .padding()
@@ -147,6 +187,7 @@ private struct StudioView: View {
             Button(model.recording && model.trainingID == id ? "Recording…" : "Record example") { model.train(id) }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.tracking || model.trainingID != nil)
+                .accessibilityLabel("Record example")
             Text("\(model.settings.gestures[index].examples.count) recorded")
             if model.settings.gestures[index].examples.count > 0 {
                 Button("Clear examples") {
