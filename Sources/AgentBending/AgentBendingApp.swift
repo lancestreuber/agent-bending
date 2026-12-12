@@ -27,6 +27,7 @@ import CoreFoundation
             window.center()
             controller = NSWindowController(window: window)
         }
+        controller?.window?.level = .floating
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
         controller?.showWindow(nil)
@@ -36,6 +37,10 @@ import CoreFoundation
 
     func windowWillClose(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        controller?.window?.level = .normal
     }
 }
 
