@@ -60,6 +60,8 @@ enum GestureAction: String, Codable, CaseIterable, Identifiable {
     case wisprCancel = "Wispr: cancel"
     case openApp = "Open app"
     case shortcut = "Keyboard shortcut"
+    case browser = "Browser command"
+    case herdr = "Herdr command"
 
     var id: String { rawValue }
 }

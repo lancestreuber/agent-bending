@@ -61,6 +61,12 @@ import CoreFoundation
                 DispatchQueue.main.async { StudioWindow.shared.show() }
             }, "dev.agentbending.studio" as CFString, nil, .deliverImmediately
         )
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async { AppRuntime.model.reloadSettings() }
+            }, "dev.agentbending.reload" as CFString, nil, .deliverImmediately
+        )
         if CommandLine.arguments.contains("--start") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppRuntime.model.start() }
         }
@@ -231,12 +237,29 @@ private struct StudioView: View {
         let id = model.settings.gestures[index].id
         TextField("Gesture name", text: gestureBinding(index, \.name))
             .font(.title2.bold())
+        HStack {
+            Menu("Choose command…") {
+                ForEach(["Agent Bending", "Wispr Flow", "Karabiner", "Browser", "Herdr", "Mac", "Custom"], id: \.self) { category in
+                    Menu(category) {
+                        ForEach(model.actionChoices.filter { $0.category == category }) { choice in
+                            Button(choice.title) { model.apply(choice, to: id) }
+                                .help(choice.detail)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Refresh list") { model.refreshActions() }
+            Spacer()
+        }
+        Text("Choose a ready-made command, then record examples. Karabiner commands come from your selected profile.")
+            .font(.caption).foregroundStyle(.secondary)
         Picker("Action", selection: gestureBinding(index, \.action)) {
             ForEach(GestureAction.allCases) { action in Text(action.rawValue).tag(action) }
         }
         let action = model.settings.gestures[index].action
-        if action == .openApp || action == .shortcut {
-            TextField(action == .openApp ? "App name, e.g. Discord" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
+        if action == .openApp || action == .shortcut || action == .browser || action == .herdr {
+            TextField(action == .openApp ? "App name, e.g. Discord" : action == .shortcut ? "Shortcut, e.g. cmd+shift+right" : "Command identifier", text: gestureBinding(index, \.argument))
         }
         TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
         Toggle("Require two hands", isOn: twoHandBinding(index))

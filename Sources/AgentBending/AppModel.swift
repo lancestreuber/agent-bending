@@ -54,6 +54,7 @@ extension AppSettings {
     @Published private(set) var recording = false
     @Published private(set) var skeletons: [HandSkeleton] = []
     @Published private(set) var cameraImageSize = CGSize(width: 4, height: 3)
+    @Published private(set) var actionChoices = ActionCatalog.available()
 
     private let camera = CameraService()
     var previewSession: AVCaptureSession { camera.previewSession }
@@ -138,6 +139,30 @@ extension AppSettings {
     func addGesture() {
         settings.gestures.append(GestureTemplate(name: "New gesture", action: .shortcut))
         save()
+    }
+
+    func refreshActions() { actionChoices = ActionCatalog.available() }
+
+    func reloadSettings() {
+        guard let data = try? Data(contentsOf: settingsURL),
+              let updated = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            status = "Could not reload settings"
+            return
+        }
+        settings = updated
+        refreshActions()
+        recent.removeAll()
+        pendingMatchID = nil
+        status = "Gesture bindings reloaded"
+    }
+
+    func apply(_ choice: ActionChoice, to id: UUID) {
+        guard let index = settings.gestures.firstIndex(where: { $0.id == id }) else { return }
+        settings.gestures[index].action = choice.action
+        settings.gestures[index].argument = choice.argument
+        settings.gestures[index].appFilter = choice.appFilter
+        save()
+        status = "Assigned: \(choice.title)"
     }
 
     func removeGesture(_ id: UUID) {
@@ -278,6 +303,49 @@ extension AppSettings {
             catch { status = "Could not open \(name): \(error.localizedDescription)" }
         case .shortcut:
             if sendShortcut(gesture.argument) { status = "Ran \(gesture.name)" }
+        case .browser:
+            runBrowser(gesture.argument)
+        case .herdr:
+            runHerdr(gesture.argument)
+        }
+    }
+
+    private func runBrowser(_ command: String) {
+        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        let supported = ["com.brave.Browser", "com.google.Chrome", "com.apple.Safari"]
+        guard supported.contains(bundle) else { status = "Browser command needs Brave, Chrome, or Safari in front"; return }
+        let safari = bundle == "com.apple.Safari"
+        let shortcuts: [String: String] = [
+            "nextTab": safari ? "ctrl+tab" : "cmd+opt+right",
+            "previousTab": safari ? "ctrl+shift+tab" : "cmd+opt+left",
+            "newTab": "cmd+t", "back": "cmd+left", "forward": "cmd+right", "reload": "cmd+r"
+        ]
+        guard let shortcut = shortcuts[command] else { status = "Unknown browser command"; return }
+        if sendShortcut(shortcut) { status = "Browser: \(command)" }
+    }
+
+    private func runHerdr(_ command: String) {
+        guard let application = NSWorkspace.shared.frontmostApplication,
+              ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable"].contains(application.bundleIdentifier ?? "") else {
+            status = "Herdr command needs a terminal in front"
+            return
+        }
+        let element = AXUIElementCreateApplication(application.processIdentifier)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window else { status = "Cannot verify the Herdr window"; return }
+        var title: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window as! AXUIElement, kAXTitleAttribute as CFString, &title) == .success,
+              let title = title as? String, title.localizedCaseInsensitiveContains("herdr") else {
+            status = "Focus a terminal window titled Herdr"
+            return
+        }
+        let keys: [String: String] = ["nextTab": "n", "previousTab": "p", "nextPane": "tab", "previousPane": "shift+tab", "workspaces": "w"]
+        guard let key = keys[command] else { status = "Unknown Herdr command"; return }
+        guard sendShortcut("ctrl+b") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { [weak self] in
+            guard let self else { return }
+            if self.sendShortcut(key) { self.status = "Herdr: \(command)" }
         }
     }
 

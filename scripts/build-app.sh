@@ -21,5 +21,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app" >/dev/null
+identity="${AGENT_BENDING_SIGNING_IDENTITY:-}"
+if [[ -z "$identity" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -q 'Agent Bending Local Development'; then
+  identity="Agent Bending Local Development"
+fi
+if [[ -n "$identity" ]]; then
+  codesign --force --sign "$identity" "$app" >/dev/null
+else
+  codesign --force --sign - "$app" >/dev/null
+  echo "Warning: ad hoc signing can trigger a new Camera prompt after every rebuild." >&2
+fi
 echo "$app"
