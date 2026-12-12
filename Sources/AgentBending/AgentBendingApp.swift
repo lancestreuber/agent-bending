@@ -1,0 +1,175 @@
+import AppKit
+import SwiftUI
+import CoreFoundation
+
+@MainActor private enum AppRuntime {
+    static let model = AppModel()
+}
+
+@main struct AgentBendingApp: App {
+    @ObservedObject private var model = AppRuntime.model
+
+    init() {
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async { AppRuntime.model.toggleTracking() }
+            }, "dev.agentbending.toggle" as CFString, nil, .deliverImmediately
+        )
+        if CommandLine.arguments.contains("--start") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppRuntime.model.start() }
+        }
+    }
+
+    var body: some Scene {
+        MenuBarExtra("Agent Bending", systemImage: model.tracking ? (model.armed ? "hand.raised.fill" : "hand.raised") : "hand.raised.slash") {
+            Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking() }
+            Button(model.armed ? "Disarm gestures" : "Arm gestures") { model.toggleArmed() }
+                .disabled(!model.tracking)
+            Divider()
+            Text(model.status)
+            StudioMenuButton()
+            Divider()
+            Button("Quit Agent Bending") {
+                model.stop()
+                NSApplication.shared.terminate(nil)
+            }
+        }
+        Window("Gesture Studio", id: "studio") {
+            StudioView(model: model)
+                .frame(minWidth: 820, minHeight: 570)
+        }
+        .defaultSize(width: 920, height: 650)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+    }
+}
+
+private struct StudioMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("Open Gesture Studio…") { openWindow(id: "studio") }
+    }
+}
+
+private struct StudioView: View {
+    @ObservedObject var model: AppModel
+    @State private var selection: UUID?
+
+    private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Gestures").font(.title2.bold())
+                Text(model.tracking ? (model.armed ? "Tracking · armed" : "Tracking · disarmed") : "Camera stopped")
+                    .foregroundStyle(.secondary)
+                List(selection: $selection) {
+                    ForEach(model.settings.gestures) { gesture in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(gesture.name)
+                            Text("\(gesture.action.rawValue) · \(gesture.examples.count) samples")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(gesture.id)
+                    }
+                }
+                HStack {
+                    Button("Add") {
+                        model.addGesture()
+                        selection = model.settings.gestures.last?.id
+                    }
+                    Button("Remove") {
+                        if let selection { model.removeGesture(selection); self.selection = nil }
+                    }.disabled(selection == nil)
+                }
+                Spacer()
+                Button(model.tracking ? "Stop camera" : "Start camera") { model.toggleTracking() }
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(width: 230)
+            .padding()
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let index = selectedIndex {
+                        editor(index)
+                    } else {
+                        Text("Select a gesture or add one.").font(.title3)
+                        Text("Record three examples of a movement, then bind it to a command. Keep the gesture short and deliberate.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    Text("Wispr Flow shortcuts").font(.headline)
+                    Text("Set the same hands-free shortcut in Wispr Flow and here. Start and Finish use the same toggle; Cancel has a separate shortcut. Example: fn+space.")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("Hands-free toggle").frame(width: 150, alignment: .leading)
+                        TextField("fn+space", text: settingBinding(\.wisprToggleShortcut))
+                    }
+                    HStack {
+                        Text("Cancel").frame(width: 150, alignment: .leading)
+                        TextField("escape", text: settingBinding(\.wisprCancelShortcut))
+                    }
+                    Divider()
+                    Text("Status: \(model.status)").font(.caption).foregroundStyle(.secondary)
+                    Text(model.handSeen ? "Hand visible" : "No hand visible")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder private func editor(_ index: Int) -> some View {
+        let id = model.settings.gestures[index].id
+        TextField("Gesture name", text: gestureBinding(index, \.name))
+            .font(.title2.bold())
+        Picker("Action", selection: gestureBinding(index, \.action)) {
+            ForEach(GestureAction.allCases) { action in Text(action.rawValue).tag(action) }
+        }
+        let action = model.settings.gestures[index].action
+        if action == .openApp || action == .shortcut {
+            TextField(action == .openApp ? "App name, e.g. Discord" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
+        }
+        TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
+        Toggle("Require left fist while right hand gestures", isOn: gestureBinding(index, \.requiresLeftFist))
+        HStack {
+            Text("Match tolerance")
+            Slider(value: gestureBinding(index, \.threshold), in: 0.08...0.45)
+            Text(model.settings.gestures[index].threshold.formatted(.number.precision(.fractionLength(2))))
+                .monospacedDigit().frame(width: 38)
+        }
+        Text("Lower tolerance reduces accidental matches. Train and test in the same camera position.")
+            .font(.caption).foregroundStyle(.secondary)
+        HStack {
+            Button(model.recording && model.trainingID == id ? "Recording…" : "Record example") { model.train(id) }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.tracking || model.trainingID != nil)
+            Text("\(model.settings.gestures[index].examples.count) recorded")
+            if model.settings.gestures[index].examples.count > 0 {
+                Button("Clear examples") {
+                    model.settings.gestures[index].examples.removeAll()
+                    model.save()
+                }
+            }
+        }
+        Text("Recording begins after a three-second countdown and lasts 1.5 seconds. Gesture recognition runs only while armed, except for an Arm / disarm gesture.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func gestureBinding<Value>(_ index: Int, _ path: WritableKeyPath<GestureTemplate, Value>) -> Binding<Value> {
+        Binding(get: { model.settings.gestures[index][keyPath: path] }, set: {
+            model.settings.gestures[index][keyPath: path] = $0
+            model.save()
+        })
+    }
+
+    private func settingBinding<Value>(_ path: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
+        Binding(get: { model.settings[keyPath: path] }, set: {
+            model.settings[keyPath: path] = $0
+            model.save()
+        })
+    }
+}
