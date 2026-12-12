@@ -66,6 +66,12 @@ enum GestureAction: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum GestureIndicator {
+    case red
+    case yellow
+    case green
+}
+
 enum GestureMatcher {
     static func poseDistance(_ lhs: [Double], _ rhs: [Double]) -> Double {
         guard lhs.count == rhs.count, lhs.count >= 4 else { return .infinity }
@@ -118,8 +124,8 @@ enum GestureMatcher {
         return sqrt(sum / Double(a.count * width))
     }
 
-    static func bestMatch(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> GestureTemplate? {
-        let candidates = templates.compactMap { template -> (GestureTemplate, Double)? in
+    private static func scored(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool) -> [(GestureTemplate, Double)] {
+        templates.compactMap { template -> (GestureTemplate, Double)? in
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
             guard template.examples.count >= 5,
                   samples.count >= 18,
@@ -130,11 +136,32 @@ enum GestureMatcher {
             let sequence = samples.compactMap { $0.combinedFeatures(twoHands: twoHands) }
             let scores = template.examples.map { distance(sequence, $0) }.sorted()
             let score = scores[2]
-            return score <= template.threshold ? (template, score) : nil
+            return (template, score)
         }
-        let ranked = candidates.sorted { $0.1 < $1.1 }
+    }
+
+    private static func winner(_ scores: [(GestureTemplate, Double)]) -> GestureTemplate? {
+        let ranked = scores
+            .filter { $0.1 <= $0.0.threshold }
+            .sorted { $0.1 < $1.1 }
         guard let winner = ranked.first else { return nil }
         if ranked.count > 1 && ranked[1].1 - winner.1 < 0.03 { return nil }
         return winner.0
+    }
+
+    static func bestMatch(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> GestureTemplate? {
+        winner(scored(samples, templates: templates, app: app, aslTMatch: aslTMatch))
+    }
+
+    static func indicators(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> [UUID: GestureIndicator] {
+        var result = Dictionary(uniqueKeysWithValues: templates.map { ($0.id, GestureIndicator.red) })
+        let scores = scored(samples, templates: templates, app: app, aslTMatch: aslTMatch)
+        for (template, score) in scores where score <= template.threshold + 0.06 {
+            result[template.id] = .yellow
+        }
+        if let match = winner(scores) {
+            result[match.id] = .green
+        }
+        return result
     }
 }

@@ -29,6 +29,12 @@ struct AppSettings: Codable {
     var practiceMode = true
 }
 
+struct RecordingResult {
+    let gestureID: UUID
+    let succeeded: Bool
+    let message: String
+}
+
 extension AppSettings {
     private enum CodingKeys: String, CodingKey {
         case gestures, wisprToggleShortcut, wisprCancelShortcut, practiceMode
@@ -52,19 +58,28 @@ extension AppSettings {
     @Published private(set) var trainingID: UUID?
     @Published private(set) var trainingCountdown = 0
     @Published private(set) var recording = false
+    @Published private(set) var recordingProgress = 0.0
+    @Published private(set) var recordingResult: RecordingResult?
     @Published private(set) var skeletons: [HandSkeleton] = []
     @Published private(set) var cameraImageSize = CGSize(width: 4, height: 3)
     @Published private(set) var actionChoices = ActionCatalog.available()
+    @Published private(set) var gestureIndicators: [UUID: GestureIndicator] = [:]
 
     private let camera = CameraService()
     var previewSession: AVCaptureSession { camera.previewSession }
     private var recent: [HandSample] = []
     private var recordingFrames: [[Double]] = []
+    private var recordingTimer: Timer?
+    private var recordingStartedAt: Date?
+    private var recordingMissingFrames = 0
+    private var recordingInvalidReason: String?
+    private var trainingSession: UUID?
     private var lastMatchAt = Date.distantPast
     private var lastMatchPose: [Double]?
     private var pendingMatchID: UUID?
     private var pendingMatchCount = 0
     private var wisprActive = false
+    private var lastIndicatorAt = Date.distantPast
     private let settingsURL: URL
 
     init() {
@@ -93,17 +108,23 @@ extension AppSettings {
     }
 
     func stop() {
+        recordingTimer?.invalidate()
+        recordingTimer = nil
+        trainingSession = nil
         camera.stop()
         tracking = false
         armed = false
         recording = false
         trainingID = nil
         trainingCountdown = 0
+        recordingProgress = 0
+        recordingResult = nil
         recent.removeAll()
         pendingMatchID = nil
         pendingMatchCount = 0
         handSeen = false
         skeletons = []
+        gestureIndicators = [:]
         status = "Stopped"
     }
 
@@ -128,12 +149,16 @@ extension AppSettings {
         status = enabled ? "Practice mode: commands paused" : "Live commands enabled"
     }
 
-    func save() {
+    @discardableResult func save() -> Bool {
         do {
             try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(settings)
             try data.write(to: settingsURL, options: .atomic)
-        } catch { status = "Could not save settings: \(error.localizedDescription)" }
+            return true
+        } catch {
+            status = "Could not save settings: \(error.localizedDescription)"
+            return false
+        }
     }
 
     func addGesture() {
@@ -151,6 +176,7 @@ extension AppSettings {
         }
         settings = updated
         refreshActions()
+        gestureIndicators = [:]
         recent.removeAll()
         pendingMatchID = nil
         status = "Gesture bindings reloaded"
@@ -167,52 +193,103 @@ extension AppSettings {
 
     func removeGesture(_ id: UUID) {
         settings.gestures.removeAll { $0.id == id }
-        if trainingID == id { trainingID = nil; recording = false }
+        gestureIndicators.removeValue(forKey: id)
+        if trainingID == id {
+            recordingTimer?.invalidate()
+            recordingTimer = nil
+            trainingSession = nil
+            trainingID = nil
+            recording = false
+            trainingCountdown = 0
+            recordingProgress = 0
+        }
+        if recordingResult?.gestureID == id { recordingResult = nil }
         save()
     }
 
     func train(_ id: UUID) {
-        guard tracking, !recording, trainingCountdown == 0 else {
+        guard tracking, trainingID == nil, settings.gestures.contains(where: { $0.id == id }) else {
             status = "Start tracking before recording a gesture."
             return
         }
         armed = false
+        recordingResult = nil
+        recordingProgress = 0
+        gestureIndicators = [:]
+        recent.removeAll()
+        pendingMatchID = nil
+        pendingMatchCount = 0
         trainingID = id
         trainingCountdown = 3
         status = "Get ready: 3"
-        countDown()
+        let session = UUID()
+        trainingSession = session
+        countDown(session)
     }
 
-    private func countDown() {
-        guard trainingID != nil, tracking else { trainingCountdown = 0; return }
-        if trainingCountdown == 0 {
-            recordingFrames.removeAll()
-            recording = true
-            status = "Perform the gesture now…"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.finishRecording() }
-            return
-        }
+    private func countDown(_ session: UUID) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.trainingID != nil else { return }
+            guard let self, self.trainingSession == session, self.tracking else { return }
             self.trainingCountdown -= 1
-            self.status = self.trainingCountdown > 0 ? "Get ready: \(self.trainingCountdown)" : "Recording…"
-            self.countDown()
+            if self.trainingCountdown > 0 {
+                self.status = "Get ready: \(self.trainingCountdown)"
+                self.countDown(session)
+            } else {
+                self.beginRecording(session)
+            }
         }
     }
 
-    private func finishRecording() {
-        guard recording, let id = trainingID else { return }
+    private func beginRecording(_ session: UUID) {
+        guard trainingSession == session else { return }
+        recordingFrames.removeAll()
+        recordingMissingFrames = 0
+        recordingInvalidReason = nil
+        recordingStartedAt = Date()
+        recordingProgress = 0
+        recording = true
+        status = "Perform the gesture now"
+        recordingTimer?.invalidate()
+        recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            Task { @MainActor [weak self] in
+                guard let self, self.trainingSession == session, let started = self.recordingStartedAt else {
+                    timer.invalidate()
+                    return
+                }
+                self.recordingProgress = min(1, Date().timeIntervalSince(started) / 1.5)
+                if self.recordingProgress >= 1 { self.finishRecording(session) }
+            }
+        }
+    }
+
+    private func finishRecording(_ session: UUID) {
+        guard recording, trainingSession == session, let id = trainingID else { return }
+        recordingTimer?.invalidate()
+        recordingTimer = nil
         recording = false
         trainingID = nil
-        guard recordingFrames.count >= 8,
+        trainingSession = nil
+        recordingProgress = 1
+        recent.removeAll()
+        pendingMatchID = nil
+        pendingMatchCount = 0
+        guard recordingInvalidReason == nil, recordingFrames.count >= 8,
               let index = settings.gestures.firstIndex(where: { $0.id == id }) else {
-            status = "Not enough clear hand frames. Try again."
+            let message = recordingInvalidReason ?? "Not enough clear hand frames. Try again."
+            status = message
+            recordingResult = RecordingResult(gestureID: id, succeeded: false, message: message)
             return
         }
         settings.gestures[index].examples.append(GestureMatcher.resample(recordingFrames))
-        save()
+        guard save() else {
+            settings.gestures[index].examples.removeLast()
+            recordingResult = RecordingResult(gestureID: id, succeeded: false, message: "Could not save the example. Try again.")
+            return
+        }
         let count = settings.gestures[index].examples.count
-        status = "Saved sample \(count). Five enable the gesture; 8–12 give it more variation."
+        let message = count >= 5 ? "Saved example \(count) · ready to practice" : "Saved example \(count) · \(count)/5 needed"
+        status = message
+        recordingResult = RecordingResult(gestureID: id, succeeded: true, message: message)
     }
 
     private func receive(_ sample: HandSample?) {
@@ -222,11 +299,15 @@ extension AppSettings {
         }
         handSeen = sample != nil
         guard let sample else {
+            gestureIndicators = [:]
             recent.removeAll()
             lastMatchPose = nil
             pendingMatchID = nil
             pendingMatchCount = 0
-            if recording { recordingFrames.removeAll() }
+            if recording {
+                recordingMissingFrames += 1
+                if recordingMissingFrames >= 3 { recordingInvalidReason = "Hand tracking was lost. Try again." }
+            }
             return
         }
         if let lastMatchPose,
@@ -238,11 +319,11 @@ extension AppSettings {
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
             guard let features = sample.combinedFeatures(twoHands: twoHands),
                   !template.requiresLeftFist || sample.leftFist else {
-                recordingFrames.removeAll()
-                status = template.requiresLeftFist ? "Keep the left fist and right hand visible." : "Keep both hands visible."
+                recordingInvalidReason = template.requiresLeftFist ? "Keep the left fist and right hand visible throughout." : "Keep both hands visible throughout."
                 return
             }
-            recordingFrames.append(features)
+            recordingMissingFrames = 0
+            if recordingInvalidReason == nil { recordingFrames.append(features) }
             return
         }
         guard trainingID == nil else { return }
@@ -257,6 +338,10 @@ extension AppSettings {
         let tFeedback = ASLTCoach.evaluate(rightHand)
         let looksLikeT = tFeedback.fingersCurled && tFeedback.thumbInGap
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
+            gestureIndicators = GestureMatcher.indicators(Array(recent.suffix(24)), templates: settings.gestures, app: appName, aslTMatch: looksLikeT)
+            lastIndicatorAt = Date()
+        }
         guard recent.count >= 18, lastMatchPose == nil,
               Date().timeIntervalSince(lastMatchAt) > 1.25 else { return }
         let window = Array(recent.suffix(24))

@@ -36,6 +36,11 @@ import Foundation
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
         solo.examples.append(oneHand.map(\.features))
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") != nil)
+        precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .green)
+        let nearHand = Array(repeating: HandSample(features: [0.33, 0.33, 0.3, 0.4], leftFeatures: nil, leftFist: false), count: 24)
+        precondition(GestureMatcher.bestMatch(nearHand, templates: [solo], app: "Brave Browser") == nil)
+        precondition(GestureMatcher.indicators(nearHand, templates: [solo], app: "Brave Browser")[solo.id] == .yellow)
+        precondition(GestureMatcher.indicators(twoHands, templates: [solo], app: "Brave Browser")[solo.id] == .red)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [solo], app: "Brave Browser") == nil)
         let far = Array(repeating: [5.0, 5.0, 0.3, 0.4], count: 24)
         solo.examples = [oneHand.map(\.features), oneHand.map(\.features), far, far, far]
