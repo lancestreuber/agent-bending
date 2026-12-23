@@ -1,0 +1,139 @@
+import Foundation
+
+struct CodexActionProposal: Codable {
+    let action: String
+    let argument: String
+    let appFilter: String
+    let summary: String
+    let script: String
+    let question: String
+
+    var resolvedAction: GestureAction? {
+        switch action {
+        case "typeText": return .typeText
+        case "openApp": return .openApp
+        case "shortcut": return .shortcut
+        case "browser": return .browser
+        case "herdr": return .herdr
+        case "wisprStart": return .wisprStart
+        case "wisprFinish": return .wisprFinish
+        case "wisprCancel": return .wisprCancel
+        case "toggleArm": return .toggleArm
+        case "script": return .runScript
+        default: return nil
+        }
+    }
+
+    func validate() throws {
+        if action == "question" {
+            guard !question.isEmpty else { throw PlannerError.invalid("Codex returned an empty question.") }
+            return
+        }
+        guard resolvedAction != nil else { throw PlannerError.unsupported(summary) }
+        if ["typeText", "openApp", "shortcut"].contains(action) && argument.isEmpty {
+            throw PlannerError.invalid("Codex returned an action without its text, app, or shortcut.")
+        }
+        if action == "typeText" && argument.utf16.count > 500 {
+            throw PlannerError.invalid("Text is too long for a gesture action.")
+        }
+        if action == "script" && (script.isEmpty || script.utf8.count > 16_000 || script.contains("\0") || !script.hasPrefix("#!/bin/bash\n")) {
+            throw PlannerError.invalid("Codex returned an invalid or overly long script.")
+        }
+        let commands: [String: Set<String>] = [
+            "browser": ["nextTab", "previousTab", "newTab", "back", "forward", "reload"],
+            "herdr": ["nextTab", "previousTab", "nextPane", "previousPane", "workspaces"]
+        ]
+        if let allowed = commands[action], !allowed.contains(argument) {
+            throw PlannerError.invalid("Codex returned an unsupported \(action) command.")
+        }
+    }
+}
+
+enum PlannerError: LocalizedError {
+    case missingCLI
+    case failed
+    case unsupported(String)
+    case invalid(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingCLI: "Install the Codex CLI, then run codex login in Terminal."
+        case .failed: "Codex could not prepare this action. Check codex login in Terminal and try again."
+        case .unsupported(let summary): summary.isEmpty ? "That action needs a custom integration." : summary
+        case .invalid(let message): message
+        }
+    }
+}
+
+enum CodexActionPlanner {
+    static func plan(_ description: String, previous: CodexActionProposal? = nil, feedback: String = "", testResult: String = "") throws -> CodexActionProposal {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates = [
+            home.appendingPathComponent(".local/bin/codex"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
+            URL(fileURLWithPath: "/usr/local/bin/codex")
+        ]
+        guard let cli = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+            throw PlannerError.missingCLI
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("agentbending-codex-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let schemaURL = directory.appendingPathComponent("action.schema.json")
+        let outputURL = directory.appendingPathComponent("action.json")
+        let schema: [String: Any] = [
+            "type": "object", "additionalProperties": false,
+            "properties": [
+                "action": ["type": "string", "enum": ["typeText", "openApp", "shortcut", "browser", "herdr", "wisprStart", "wisprFinish", "wisprCancel", "toggleArm", "script", "question", "unsupported"]],
+                "argument": ["type": "string"],
+                "appFilter": ["type": "string"],
+                "summary": ["type": "string"],
+                "script": ["type": "string"],
+                "question": ["type": "string"]
+            ],
+            "required": ["action", "argument", "appFilter", "summary", "script", "question"]
+        ]
+        try JSONSerialization.data(withJSONObject: schema).write(to: schemaURL)
+        let priorJSON = previous.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "none"
+        let prompt = """
+        Help a Mac user set up one gesture action. Return only the requested JSON object. Keep summary short and plain.
+        Supported actions:
+        - typeText: insert the exact requested text or emoji at the focused text cursor. argument is the exact text.
+        - openApp: activate an installed Mac app by name. argument is the app name.
+        - shortcut: send a keyboard shortcut. argument uses cmd, ctrl, opt, shift, fn plus one key, such as cmd+shift+t.
+        - browser: argument is nextTab, previousTab, newTab, back, forward, or reload.
+        - herdr: argument is nextTab, previousTab, nextPane, previousPane, or workspaces.
+        - wisprStart, wisprFinish, wisprCancel, toggleArm: argument is empty.
+        - script: for a custom local action that cannot be expressed above. Put a complete Bash script in script, starting with #!/bin/bash and set -euo pipefail. The app stores it locally and runs it only after the user reviews and enables it. Do not include credentials, hardcoded home paths, destructive file operations, or unexpected network calls. Do only what the request requires.
+        - question: if a detail needed to make the action work is missing. Put one clear question in question. The user can reply and you will get another turn.
+        Use appFilter only if the person explicitly asks for a specific app. Otherwise use an empty string.
+        Use empty strings for unused argument, script, and question fields. Prefer a built-in action when it fits. If the request cannot be implemented locally, return unsupported with a short explanation in summary. Do not invent an app shortcut or claim the action is configured. If feedback reports a failure, revise the previous proposal or ask for needed context.
+        Request: \(description)
+        Previous proposal: \(priorJSON)
+        User feedback: \(feedback.isEmpty ? "none" : feedback)
+        Last test result: \(testResult.isEmpty ? "none" : testResult)
+        """
+        let process = Process()
+        process.executableURL = cli
+        process.currentDirectoryURL = directory
+        process.arguments = ["exec", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--output-schema", schemaURL.path, "--output-last-message", outputURL.path, "-"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let input = Pipe()
+        process.standardInput = input
+        do { try process.run() } catch { throw PlannerError.failed }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+            if process.isRunning { process.terminate() }
+        }
+        input.fileHandleForWriting.write(Data(prompt.utf8))
+        try? input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+              let data = try? Data(contentsOf: outputURL),
+              let proposal = try? JSONDecoder().decode(CodexActionProposal.self, from: data) else {
+            throw PlannerError.failed
+        }
+        try proposal.validate()
+        return proposal
+    }
+}

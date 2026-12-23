@@ -9,7 +9,8 @@ Build it on your Mac. There is no downloaded app or account to set up.
 - A MacBook running macOS 15 or newer, with its built-in camera
 - Xcode Command Line Tools and Swift 6
 - Camera permission for the app
-- Accessibility permission if you want it to send keyboard shortcuts
+- Accessibility permission if you want it to send keyboard shortcuts or type text
+- Codex CLI and a `codex login` session if you want to describe custom actions in plain language
 
 Wispr Flow, Karabiner-Elements, and Herdr are optional. You can use Agent Bending for ordinary app launches and shortcuts without any of them.
 
@@ -32,7 +33,7 @@ Start tracking from the **Agent Bending** menu bar icon. The first start should 
 2. Click **Add**, give the gesture a name, and choose **Hold**, **Movement**, or **Auto**. Hold is for a handshape; Movement is for a swipe or other motion. Auto judges the recordings.
 3. Click **Record example**. Wait for the 3–2–1 countdown, then perform the gesture while the recording bar is visible. The app confirms whether it saved the example.
 4. Record at least five examples. Eight to twelve, with small natural variations, is a useful starting set. Use the red, yellow, and green lights in the list to practice. The lights begin comparing after the first example; an action needs five.
-5. Choose **Choose command…** to bind the gesture. Close Studio, turn off Practice mode, and start tracking to try the action. Tracking arms automatically by default. You can change that in Studio.
+5. Open the **Action** tab. Describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Close Studio, turn off Practice mode, and start tracking to try it. Tracking arms automatically by default. You can change that in Studio.
 
 Studio never runs gesture actions while it is open. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Require two hands**; both hands must stay visible for the match.
 
@@ -41,21 +42,25 @@ Studio never runs gesture actions while it is open. A held gesture fires once un
 | Category | Examples | Notes |
 | --- | --- | --- |
 | Apps | Open Terminal or another installed app | An already-running app is activated. |
+| Text | Type an emoji or short phrase at the focused text cursor | Requires Accessibility permission. |
 | Shortcuts | `cmd+shift+t`, `ctrl+up` | Requires Accessibility permission. |
 | Browser | Next tab, back, reload | Works when Brave, Chrome, or Safari is in front. |
 | Wispr Flow | Start, finish, cancel dictation | Set the same hands-free toggle and cancel shortcuts in Wispr Flow and Studio. |
 | Karabiner | App launches and simple key rules | The picker reads the selected local Karabiner profile; it does not run arbitrary shell commands from that profile. |
 | Herdr | Tabs, panes, workspace picker | Requires a supported terminal window titled Herdr. |
+| Custom script | A local Bash script for an action outside the built-in list | Review the script before assigning it; use **Run script once** to test and send feedback to Codex. |
 
-The **Action**, **Argument**, and **Only in app** fields let you enter a binding that is not in the picker. `scripts/bind-gesture.py --list` shows saved gestures. The script can update a binding and tell the running app to reload it; run `python3 scripts/bind-gesture.py --help` for its options.
+The **Action** tab keeps the common path short: describe the result, review the suggestion, and assign it. If Codex needs a detail, answer its question in the feedback box. If a custom script needs a change, describe what happened there; a **Run script once** result is included with the feedback. Scripts run with your Mac user permissions, so read the proposed code before assigning it. The command list works without Codex. For manual bindings, expand **Advanced action fields**.
+
+`scripts/bind-gesture.py --list` shows saved gestures. The script can update a binding and tell the running app to reload it; run `python3 scripts/bind-gesture.py --help` for its options.
 
 If you use Karabiner's Hyper key, `python3 scripts/install-hotkey.py` adds **Hyper+J** to toggle tracking. It backs up the selected Karabiner configuration before changing it. This step is optional.
 
 ## Your data and permissions
 
-Camera frames are processed on your Mac. The app saves gesture examples as hand landmarks in `~/Library/Application Support/AgentBending/settings.json`; it does not save camera video. Keep that file private if your gesture patterns are personal. Settings and recordings are outside this repository and are not included in Git.
+Camera frames are processed on your Mac. The app saves gesture examples as hand landmarks in `~/Library/Application Support/AgentBending/settings.json`; it does not save camera video. Keep that file private if your gesture patterns are personal. Settings, recordings, and custom scripts stay outside this repository. Scripts are saved in `~/Library/Application Support/AgentBending/actions/`.
 
-Agent Bending does not need a network connection for recognition. Its optional actions may control other apps, including apps that use the network. Camera access is needed for tracking; Accessibility access is needed to send simulated keys.
+Agent Bending does not need a network connection for recognition or commands from the list. If you use **Set up with Codex**, your action description, feedback, and script test result are sent through your Codex CLI session. The app uses that existing login; it has no separate sign-in. Codex prepares a suggestion but does not run a script while planning. Camera access is needed for tracking; Accessibility access is needed to send simulated keys or text.
 
 ## Limits
 

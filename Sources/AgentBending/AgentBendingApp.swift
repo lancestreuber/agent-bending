@@ -100,10 +100,18 @@ private struct StudioMenuButton: View {
     }
 }
 
+private enum StudioPage: String, CaseIterable {
+    case train = "Train"
+    case action = "Action"
+}
+
 private struct StudioView: View {
     @ObservedObject var model: AppModel
     @State private var selection: UUID?
     @State private var previewExpanded = true
+    @State private var actionDescription = ""
+    @State private var actionFeedback = ""
+    @State private var page: StudioPage = .train
 
     private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
     private var aslTFeedback: ASLTFeedback {
@@ -120,6 +128,8 @@ private struct StudioView: View {
                     ForEach(model.settings.gestures) { gesture in
                         Button {
                             selection = gesture.id
+                            actionDescription = ""
+                            actionFeedback = ""
                         } label: {
                             HStack(spacing: 9) {
                                 Circle()
@@ -166,6 +176,12 @@ private struct StudioView: View {
             .padding()
             Divider()
             VStack(spacing: 0) {
+                Picker("Studio section", selection: $page) {
+                    ForEach(StudioPage.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+                }
+                .pickerStyle(.segmented)
+                .padding(16)
+                if page == .train {
                 ZStack {
                     Color.black
                     if model.tracking {
@@ -223,7 +239,7 @@ private struct StudioView: View {
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let index = selectedIndex {
-                        editor(index)
+                        trainingEditor(index)
                     } else {
                         Text("Select a gesture or add one.").font(.title3)
                         Text("Record at least five examples, then bind the gesture to a command. Eight to twelve varied recordings usually give the matcher a better range to compare.")
@@ -259,6 +275,20 @@ private struct StudioView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if let index = selectedIndex {
+                                actionEditor(index)
+                            } else {
+                                Text("Select a gesture on the left to set its action.")
+                                    .font(.title3)
+                            }
+                        }
+                        .padding(24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
         }
     }
@@ -286,12 +316,62 @@ private struct StudioView: View {
         }
     }
 
-    @ViewBuilder private func editor(_ index: Int) -> some View {
+    @ViewBuilder private func actionEditor(_ index: Int) -> some View {
         let id = model.settings.gestures[index].id
         TextField("Gesture name", text: gestureBinding(index, \.name))
             .font(.title2.bold())
+        Text("What should this gesture do?").font(.headline)
+        TextField("For example: type 👍 where I’m writing", text: $actionDescription)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { model.planAction(actionDescription, for: id) }
         HStack {
-            Menu("Choose command…") {
+            Button(model.codexBusy ? "Codex is working…" : "Set up with Codex") {
+                model.planAction(actionDescription, for: id)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(actionDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.codexBusy)
+            Text("Uses your local Codex CLI sign-in")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if model.codexTargetID == id && (model.codexBusy || !model.codexMessage.isEmpty) {
+            Text(model.codexMessage).font(.caption).foregroundStyle(.secondary)
+        }
+        if model.codexProposalID == id, let proposal = model.codexProposal {
+            VStack(alignment: .leading, spacing: 6) {
+                if proposal.action == "question" {
+                    Text("Codex needs one detail").font(.headline)
+                    Text(proposal.question)
+                } else {
+                    Text("Codex suggests: \(proposal.summary)").font(.headline)
+                    Text("\(proposal.resolvedAction?.rawValue ?? "Action")\(proposal.argument.isEmpty ? "" : ": \(proposal.argument)")")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if proposal.action == "script" {
+                        Text("Script to review").font(.subheadline.bold())
+                        ScrollView {
+                            Text(proposal.script)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 220)
+                        Text("A custom script runs with your Mac user permissions. Review it before enabling it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Use this action") { model.applyCodexProposal(to: id) }
+                        .buttonStyle(.borderedProminent)
+                }
+                TextField("What should Codex change or clarify?", text: $actionFeedback)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { sendActionFeedback(id) }
+                Button("Send feedback to Codex") { sendActionFeedback(id) }
+                    .disabled(actionFeedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.codexBusy)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        }
+        HStack {
+            Menu("Or choose from the list…") {
                 ForEach(["Agent Bending", "Wispr Flow", "Karabiner", "Browser", "Herdr", "Mac", "Custom"], id: \.self) { category in
                     Menu(category) {
                         ForEach(model.actionChoices.filter { $0.category == category }) { choice in
@@ -305,16 +385,44 @@ private struct StudioView: View {
             Button("Refresh list") { model.refreshActions() }
             Spacer()
         }
-        Text("Choose a ready-made command, then record examples. Karabiner commands come from your selected profile.")
+        Text("Codex uses your description to choose a supported action. Your description is sent to Codex. The list works without Codex.")
             .font(.caption).foregroundStyle(.secondary)
-        Picker("Action", selection: gestureBinding(index, \.action)) {
-            ForEach(GestureAction.allCases) { action in Text(action.rawValue).tag(action) }
-        }
         let action = model.settings.gestures[index].action
-        if action == .openApp || action == .shortcut || action == .browser || action == .herdr {
-            TextField(action == .openApp ? "App name, e.g. Discord" : action == .shortcut ? "Shortcut, e.g. cmd+shift+right" : "Command identifier", text: gestureBinding(index, \.argument))
+        Text("Assigned: \(action.rawValue)\(model.settings.gestures[index].argument.isEmpty ? "" : " · \(model.settings.gestures[index].argument)")")
+            .font(.callout)
+        if action == .typeText || action == .openApp || action == .shortcut {
+            TextField(action == .typeText ? "Text to type" : action == .openApp ? "App name" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
+                .textFieldStyle(.roundedBorder)
         }
-        TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
+        if action == .runScript {
+            HStack {
+                Button(model.scriptTestBusy ? "Running…" : "Run script once") { model.testScript(for: id) }
+                    .disabled(model.scriptTestBusy)
+                Text("Studio pauses gestures. This button tests the saved script once.").font(.caption).foregroundStyle(.secondary)
+            }
+            if !model.scriptTestResult.isEmpty {
+                Text(model.scriptTestResult)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                Text("If you send feedback, the test result is shared with Codex so it can revise the action.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        DisclosureGroup("Advanced action fields") {
+            Picker("Action type", selection: gestureBinding(index, \.action)) {
+                ForEach(GestureAction.allCases) { option in Text(option.rawValue).tag(option) }
+            }
+            if action == .browser || action == .herdr {
+                TextField("Command identifier", text: gestureBinding(index, \.argument))
+            }
+            TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
+        }
+    }
+
+    @ViewBuilder private func trainingEditor(_ index: Int) -> some View {
+        let id = model.settings.gestures[index].id
+        TextField("Gesture name", text: gestureBinding(index, \.name))
+            .font(.title2.bold())
         Toggle("Require two hands", isOn: twoHandBinding(index))
         Toggle("Require left fist throughout", isOn: leftFistBinding(index))
         Toggle("Show ASL T handshape guidance", isOn: gestureBinding(index, \.isASLTReference))
@@ -354,6 +462,13 @@ private struct StudioView: View {
         }
         Text("Watch the camera view: 3, 2, 1, then perform the gesture while the red recording bar fills. A saved or retry message appears when recording ends. Keep both hands visible for a two-hand gesture. Actions run only while armed, except Arm / disarm.")
             .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func sendActionFeedback(_ id: UUID) {
+        let feedback = actionFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !feedback.isEmpty else { return }
+        model.planAction(actionDescription, for: id, feedback: feedback)
+        actionFeedback = ""
     }
 
     private func twoHandBinding(_ index: Int) -> Binding<Bool> {

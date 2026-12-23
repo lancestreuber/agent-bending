@@ -16,6 +16,7 @@ ACTIONS = {
     "wispr-cancel": "Wispr: cancel",
     "app": "Open app",
     "shortcut": "Keyboard shortcut",
+    "text": "Type text",
     "browser": "Browser command",
     "herdr": "Herdr command",
 }
@@ -48,7 +49,7 @@ def main():
         parser.error(f"Expected exactly one gesture; found {len(matches)}")
     if args.action in COMMANDS and args.argument not in COMMANDS[args.action]:
         parser.error(f"{args.action} command must be one of: {', '.join(sorted(COMMANDS[args.action]))}")
-    if args.action in {"app", "shortcut"} and not args.argument:
+    if args.action in {"app", "shortcut", "text"} and not args.argument:
         parser.error("This action needs --argument")
     gesture = matches[0]
     gesture["action"] = ACTIONS[args.action]

@@ -41,6 +41,7 @@ enum ActionCatalog {
             .init("mac.nextApp", "Mac", "Next app", "Command + Tab", .shortcut, "cmd+tab"),
             .init("mac.mission", "Mac", "Mission Control", "Control + Up", .shortcut, "ctrl+up"),
             .init("custom.shortcut", "Custom", "Keyboard shortcut…", "Enter the shortcut below", .shortcut),
+            .init("custom.text", "Custom", "Type text…", "Insert text at the focused text cursor", .typeText),
             .init("custom.app", "Custom", "Open app…", "Enter the app name below", .openApp)
         ]
         choices += karabinerCommands()

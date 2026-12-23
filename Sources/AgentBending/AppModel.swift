@@ -50,6 +50,13 @@ extension AppSettings {
     @Published private(set) var cameraImageSize = CGSize(width: 4, height: 3)
     @Published private(set) var actionChoices = ActionCatalog.available()
     @Published private(set) var gestureIndicators: [UUID: GestureIndicator] = [:]
+    @Published private(set) var codexBusy = false
+    @Published private(set) var codexMessage = ""
+    @Published private(set) var codexProposal: CodexActionProposal?
+    @Published private(set) var codexProposalID: UUID?
+    @Published private(set) var codexTargetID: UUID?
+    @Published private(set) var scriptTestBusy = false
+    @Published private(set) var scriptTestResult = ""
 
     private let camera = CameraService()
     var previewSession: AVCaptureSession { camera.previewSession }
@@ -70,6 +77,7 @@ extension AppSettings {
     private var lastRawIndicatorAt = Date.distantPast
     private var indicatorExpiryTimer: Timer?
     private let settingsURL: URL
+    private var codexOriginalRequest = ""
 
     init() {
         let directory = FileManager.default.homeDirectoryForCurrentUser
@@ -208,7 +216,68 @@ extension AppSettings {
         settings.gestures[index].argument = choice.argument
         settings.gestures[index].appFilter = choice.appFilter
         save()
+        codexProposal = nil
+        codexProposalID = nil
         status = "Assigned: \(choice.title)"
+    }
+
+    func planAction(_ description: String, for id: UUID, feedback: String = "") {
+        let reply = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = (reply.isEmpty ? description : codexOriginalRequest).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !codexBusy, !request.isEmpty, settings.gestures.contains(where: { $0.id == id }) else { return }
+        let previous = reply.isEmpty ? nil : codexProposal
+        let lastTest = reply.isEmpty ? "" : scriptTestResult
+        if reply.isEmpty { codexOriginalRequest = request; scriptTestResult = "" }
+        codexBusy = true
+        codexTargetID = id
+        codexMessage = "Asking Codex to prepare an action…"
+        codexProposal = nil
+        codexProposalID = nil
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try CodexActionPlanner.plan(request, previous: previous, feedback: reply, testResult: lastTest) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.codexBusy = false
+                guard self.settings.gestures.contains(where: { $0.id == id }) else { return }
+                switch result {
+                case .success(let proposal):
+                    self.codexProposal = proposal
+                    self.codexProposalID = id
+                    self.codexMessage = proposal.action == "question" ? proposal.question : "Review the action, then use it."
+                case .failure(let error):
+                    self.codexMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func applyCodexProposal(to id: UUID) {
+        guard codexProposalID == id, let proposal = codexProposal,
+              let action = proposal.resolvedAction else { return }
+        if action == .runScript {
+            do { try ScriptAction.save(proposal.script, for: id) }
+            catch { codexMessage = "Could not save the script: \(error.localizedDescription)"; return }
+        }
+        apply(ActionChoice("codex", "Codex", proposal.summary, "", action, proposal.argument, proposal.appFilter), to: id)
+        codexProposal = proposal
+        codexProposalID = id
+        codexMessage = "Action assigned."
+    }
+
+    func testScript(for id: UUID) {
+        guard studioOpen, !scriptTestBusy,
+              settings.gestures.contains(where: { $0.id == id && $0.action == .runScript }) else { return }
+        scriptTestBusy = true
+        scriptTestResult = "Running the saved script once…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = ScriptAction.run(id)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scriptTestBusy = false
+                self.scriptTestResult = (result.succeeded ? "Succeeded: " : "Failed: ") + result.message
+                self.codexMessage = "Test finished. You can describe what to change below."
+            }
+        }
     }
 
     func removeGesture(_ id: UUID) {
@@ -446,6 +515,16 @@ extension AppSettings {
             catch { status = "Could not open \(name): \(error.localizedDescription)" }
         case .shortcut:
             if sendShortcut(gesture.argument) { status = "Ran \(gesture.name)" }
+        case .typeText:
+            if sendText(gesture.argument) { status = "Typed text for \(gesture.name)" }
+        case .runScript:
+            status = "Running \(gesture.name)"
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let result = ScriptAction.run(gesture.id)
+                DispatchQueue.main.async { [weak self] in
+                    self?.status = result.succeeded ? "Completed \(gesture.name)" : "Script failed: \(result.message)"
+                }
+            }
         case .browser:
             runBrowser(gesture.argument)
         case .herdr:
@@ -517,6 +596,30 @@ extension AppSettings {
               let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return false }
         down.flags = flags
         up.flags = flags
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        return true
+    }
+
+    @discardableResult func sendText(_ value: String) -> Bool {
+        guard AXIsProcessTrusted() else {
+            status = "Enable Accessibility for Agent Bending to type text."
+            return false
+        }
+        let units = Array(value.utf16)
+        guard !units.isEmpty, units.count <= 500 else {
+            status = "Text must contain 1–500 UTF-16 units."
+            return false
+        }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
+            status = "Could not create text events."
+            return false
+        }
+        units.withUnsafeBufferPointer { buffer in
+            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+        }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         return true

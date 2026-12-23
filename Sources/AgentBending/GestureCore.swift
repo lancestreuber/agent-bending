@@ -72,6 +72,8 @@ enum GestureAction: String, Codable, CaseIterable, Identifiable {
     case wisprCancel = "Wispr: cancel"
     case openApp = "Open app"
     case shortcut = "Keyboard shortcut"
+    case typeText = "Type text"
+    case runScript = "Custom script"
     case browser = "Browser command"
     case herdr = "Herdr command"
 
