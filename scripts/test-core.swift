@@ -127,14 +127,20 @@ import Foundation
             + (0..<7).map { movingFrame(Double($0) * 0.275 / 6) }
             + Array(repeating: movingFrame(0.275), count: 5)
         let quickSamples = quickFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
-        precondition(GestureMatcher.movementRange(quickFrames, requireCompletion: true) != nil)
+        precondition(GestureMatcher.movementRange(quickFrames, preferLatest: true) != nil)
         precondition(GestureMatcher.bestMatch(quickSamples, templates: [shortMotion], app: "Brave Browser") != nil)
-        precondition(GestureMatcher.bestMatch(Array(quickSamples.dropLast(5)), templates: [shortMotion], app: "Brave Browser") == nil)
+        let movingOnly = (0..<7).map { movingFrame(Double($0) * 0.275 / 6) }
+        let movingOnlySamples = movingOnly.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
+        precondition(GestureMatcher.bestMatch(movingOnlySamples, templates: [shortMotion], app: "Brave Browser") != nil)
+        precondition(GestureMatcher.bestMatch(Array(movingOnlySamples.prefix(4)), templates: [shortMotion], app: "Brave Browser") == nil)
+        let continuingMotion = movingOnly + [0.32, 0.365, 0.41].map(movingFrame)
+        let continuingSamples = continuingMotion.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
+        precondition(GestureMatcher.bestMatch(continuingSamples, templates: [shortMotion], app: "Brave Browser") != nil)
         let slowFrames = Array(repeating: movingFrame(0), count: 3)
             + (0..<31).map { movingFrame(Double($0) * 0.275 / 30) }
             + Array(repeating: movingFrame(0.275), count: 8)
         let slowSamples = slowFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
-        precondition(GestureMatcher.movementRange(slowFrames, requireCompletion: true) != nil)
+        precondition(GestureMatcher.movementRange(slowFrames, preferLatest: true) != nil)
         precondition(GestureMatcher.bestMatch(slowSamples, templates: [shortMotion], app: "Brave Browser") != nil)
         let fastFrames = Array(repeating: movingFrame(0), count: 3)
             + (0..<4).map { movingFrame(Double($0) * 0.275 / 3) }

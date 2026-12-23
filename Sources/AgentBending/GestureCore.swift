@@ -216,7 +216,7 @@ enum GestureMatcher {
         }
     }
 
-    static func movementRange(_ sequence: [[Double]], requireCompletion: Bool, normalized: Bool = false) -> Range<Int>? {
+    static func movementRange(_ sequence: [[Double]], preferLatest: Bool, normalized: Bool = false) -> Range<Int>? {
         guard sequence.count >= 5, let first = sequence.first, first.count >= 4 else { return nil }
         let wrist = first.count == 88 ? 42 : first.count - 2
         var bursts: [(start: Int, end: Int, strength: Double)] = []
@@ -242,19 +242,18 @@ enum GestureMatcher {
             }
         }
         let meaningful = bursts.compactMap { burst -> (Range<Int>, Double)? in
-            guard !requireCompletion || sequence.count - 1 - burst.end >= 2 else { return nil }
-            let range = max(0, burst.start - 1)..<min(sequence.count, burst.end + 2)
+            let range = burst.start..<min(sequence.count, burst.end + 1)
             guard range.count >= 4 else { return nil }
             let segment = Array(sequence[range])
             guard motionMagnitude(normalized ? segment : resample(segment)) >= 0.18 else { return nil }
             return (range, burst.strength)
         }
-        return (requireCompletion ? meaningful.last : meaningful.max(by: { $0.1 < $1.1 }))?.0
+        return (preferLatest ? meaningful.last : meaningful.max(by: { $0.1 < $1.1 }))?.0
     }
 
     static func prepareExample(_ sequence: [[Double]], motion: GestureMotion) -> [[Double]]? {
         guard sequence.count >= (motion == .movement ? 8 : 4) else { return nil }
-        if motion != .hold, let range = movementRange(sequence, requireCompletion: false) {
+        if motion != .hold, let range = movementRange(sequence, preferLatest: false) {
             return resample(Array(sequence[range]))
         }
         guard motion != .movement else { return nil }
@@ -285,6 +284,9 @@ enum GestureMatcher {
         let saved = trimmedSavedMovement(example)
         guard live.count == saved.count, let width = live.first?.count,
               saved.allSatisfy({ $0.count == width }) else { return .infinity }
+        // A partial path can have a deceptively small feature distance because
+        // wrist coordinates occupy only two of the feature values.
+        guard motionMagnitude(live) >= motionMagnitude(saved) * 0.72 else { return .infinity }
         let count = live.count
         let warp = Int((min(1, max(0, flexibility)) * 5).rounded())
         var costs = Array(repeating: Array(repeating: Double.infinity, count: count + 1), count: count + 1)
@@ -347,7 +349,7 @@ enum GestureMatcher {
 
     private static func trimmedSavedMovement(_ example: [[Double]]) -> [[Double]] {
         guard let first = example.first else { return [] }
-        let range = movementRange(example, requireCompletion: false, normalized: true) ?? 0..<example.count
+        let range = movementRange(example, preferLatest: false, normalized: true) ?? 0..<example.count
         var trimmed = Array(example[range])
         let wrists = first.count == 88 ? [42, 86] : [first.count - 2]
         for wrist in wrists where wrist >= 0 && wrist + 1 < first.count {
@@ -383,7 +385,7 @@ enum GestureMatcher {
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
             let dynamic = isDynamic(template)
             let history = Array(samples.suffix(dynamic ? 100 : 4))
-            let range = dynamic ? movementRange(history.map(\.features), requireCompletion: true) : nil
+            let range = dynamic ? movementRange(history.map(\.features), preferLatest: true) : nil
             let window = dynamic ? (range.map { Array(history[$0]) } ?? []) : history
             guard template.examples.count >= minimumExamples,
                   window.count >= 4,
