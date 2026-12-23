@@ -31,7 +31,7 @@ import Foundation
         template.isASLTReference = true
         let restored = try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(template))
         precondition(restored.isASLTReference)
-        precondition(GestureMatcher.bestMatch(twoHands, templates: [restored], app: "Brave Browser", aslTMatch: false) == nil)
+        precondition(GestureMatcher.bestMatch(twoHands, templates: [restored], app: "Brave Browser") != nil)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template, template], app: "Brave Browser") == nil)
         var solo = GestureTemplate(name: "Solo", action: .shortcut)
         precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .red)

@@ -376,19 +376,16 @@ extension AppSettings {
         guard trainingID == nil else { return }
         recent.append(sample)
         if recent.count > 60 { recent.removeFirst() }
-        let rightHand = skeletons.first(where: { $0.handedness == "Right" }) ?? skeletons.first
-        let tFeedback = ASLTCoach.evaluate(rightHand)
-        let looksLikeT = tFeedback.fingersCurled && tFeedback.thumbInGap
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
-            let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, aslTMatch: looksLikeT, ignoreAppFilter: studioOpen)
+            let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, ignoreAppFilter: studioOpen)
             updateIndicators(current)
             lastIndicatorAt = Date()
         }
         guard !studioOpen, recent.count >= 4 else { return }
         let window = recent
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
-        guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName, aslTMatch: looksLikeT) else {
+        guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName) else {
             activationGate.reset()
             return
         }

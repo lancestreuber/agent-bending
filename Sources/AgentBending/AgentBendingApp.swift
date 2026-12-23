@@ -317,7 +317,7 @@ private struct StudioView: View {
         TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
         Toggle("Require two hands", isOn: twoHandBinding(index))
         Toggle("Require left fist throughout", isOn: leftFistBinding(index))
-        Toggle("Check against the ASL T handshape", isOn: gestureBinding(index, \.isASLTReference))
+        Toggle("Show ASL T handshape guidance", isOn: gestureBinding(index, \.isASLTReference))
         Picker("Gesture motion", selection: gestureBinding(index, \.motion)) {
             ForEach(GestureMotion.allCases) { motion in Text(motion.rawValue).tag(motion) }
         }

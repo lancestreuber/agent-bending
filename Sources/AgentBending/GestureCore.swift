@@ -317,7 +317,7 @@ enum GestureMatcher {
         return sqrt(sum / Double(a.count * width))
     }
 
-    private static func scored(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool, minimumExamples: Int, ignoreAppFilter: Bool) -> [(GestureTemplate, Double)] {
+    private static func scored(_ samples: [HandSample], templates: [GestureTemplate], app: String, minimumExamples: Int, ignoreAppFilter: Bool) -> [(GestureTemplate, Double)] {
         templates.compactMap { template -> (GestureTemplate, Double)? in
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
             let dynamic = isDynamic(template)
@@ -328,7 +328,6 @@ enum GestureMatcher {
                   window.count >= 4,
                   (!twoHands || window.allSatisfy({ $0.leftFeatures != nil })),
                   (!template.requiresLeftFist || window.allSatisfy(\.leftFist)),
-                  (!template.isASLTReference || aslTMatch),
                   ignoreAppFilter || template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
             let sequence = window.compactMap { $0.combinedFeatures(twoHands: twoHands) }
             let scores = template.examples.map { dynamic ? movementDistance(sequence, $0) : staticDistance(sequence, $0) }.sorted()
@@ -346,13 +345,13 @@ enum GestureMatcher {
         return winner.0
     }
 
-    static func bestMatch(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true) -> GestureTemplate? {
-        winner(scored(samples, templates: templates, app: app, aslTMatch: aslTMatch, minimumExamples: 5, ignoreAppFilter: false))
+    static func bestMatch(_ samples: [HandSample], templates: [GestureTemplate], app: String) -> GestureTemplate? {
+        winner(scored(samples, templates: templates, app: app, minimumExamples: 5, ignoreAppFilter: false))
     }
 
-    static func indicators(_ samples: [HandSample], templates: [GestureTemplate], app: String, aslTMatch: Bool = true, ignoreAppFilter: Bool = false) -> [UUID: GestureIndicator] {
+    static func indicators(_ samples: [HandSample], templates: [GestureTemplate], app: String, ignoreAppFilter: Bool = false) -> [UUID: GestureIndicator] {
         var result = Dictionary(uniqueKeysWithValues: templates.map { ($0.id, GestureIndicator.red) })
-        let scores = scored(samples, templates: templates, app: app, aslTMatch: aslTMatch, minimumExamples: 1, ignoreAppFilter: ignoreAppFilter)
+        let scores = scored(samples, templates: templates, app: app, minimumExamples: 1, ignoreAppFilter: ignoreAppFilter)
         for (template, score) in scores where score <= template.threshold + 0.06 {
             result[template.id] = .yellow
         }
