@@ -620,6 +620,7 @@ extension AppSettings {
                 let result = ScriptAction.run(gesture.id)
                 DispatchQueue.main.async { [weak self] in
                     self?.status = result.succeeded ? "Completed \(gesture.name)" : "Script failed: \(result.message)"
+                    DiagnosticLog.record(result.succeeded ? "script_succeeded" : "script_failed", gesture: gesture)
                 }
             }
         case .browser:

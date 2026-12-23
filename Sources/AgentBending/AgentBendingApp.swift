@@ -293,6 +293,15 @@ private struct StudioView: View {
         let action = model.settings.gestures[index].action
         Text("Currently: \(action.rawValue)\(model.settings.gestures[index].argument.isEmpty ? "" : " · \(model.settings.gestures[index].argument)")")
             .font(.caption).foregroundStyle(.secondary)
+        HStack {
+            Text("Run in")
+            TextField("Any app (leave blank)", text: gestureBinding(index, \.appFilter))
+                .textFieldStyle(.roundedBorder)
+        }
+        if !model.settings.gestures[index].appFilter.isEmpty {
+            Text("This gesture runs only while \(model.settings.gestures[index].appFilter) is the active app. Studio shows handshape matches even when this rule would block the action.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         TextField("For example: type 👍 where I’m writing", text: $actionDescription)
             .textFieldStyle(.roundedBorder)
             .onSubmit { model.planAction(actionDescription, for: id, forceScript: true) }
@@ -400,7 +409,6 @@ private struct StudioView: View {
             if action == .browser || action == .herdr {
                 TextField("Command identifier", text: gestureBinding(index, \.argument))
             }
-            TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
             if action == .wisprCancel {
                 TextField("Wispr cancel shortcut", text: settingBinding(\.wisprCancelShortcut))
             }
