@@ -99,7 +99,7 @@ struct GestureActivationGate {
             candidateSince = time
             return false
         }
-        let required = GestureMatcher.isDynamic(template) ? 0.10 : 0.35
+        let required = GestureMatcher.isDynamic(template) ? 0.10 : 0.20
         guard let candidateSince, time.timeIntervalSince(candidateSince) >= required else { return false }
         reset()
         return true

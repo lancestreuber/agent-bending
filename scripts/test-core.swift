@@ -92,8 +92,8 @@ import Foundation
         precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.10)))
         activationGate.reset() // The hand passed through this shape while opening.
         precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.15)))
-        precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.39)))
-        precondition(activationGate.observe(solo, at: started.addingTimeInterval(0.51)))
+        precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.30)))
+        precondition(activationGate.observe(solo, at: started.addingTimeInterval(0.36)))
         precondition(!activationGate.observe(motionTemplate, at: started))
         precondition(activationGate.observe(motionTemplate, at: started.addingTimeInterval(0.11)))
 
