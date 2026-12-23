@@ -167,11 +167,6 @@ private struct StudioView: View {
                         HStack(spacing: 12) {
                             TextField("Gesture name", text: gestureBinding(index, \.name))
                                 .font(.title2.bold())
-                            Button(model.recording && model.trainingID == selection ? "Recording…" : "Record example") {
-                                model.train(model.settings.gestures[index].id)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!model.tracking || model.trainingID != nil)
                             Text("\(model.settings.gestures[index].examples.count) examples")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -183,15 +178,6 @@ private struct StudioView: View {
                     if model.tracking {
                         CameraPreview(session: model.previewSession)
                         SkeletonOverlay(skeletons: model.skeletons, imageSize: model.cameraImageSize)
-                        if model.trainingID == selection || model.recordingResult?.gestureID == selection {
-                            RecordingOverlay(
-                                countdown: model.trainingCountdown,
-                                recording: model.recording,
-                                progress: model.recordingProgress,
-                                result: model.recordingResult
-                            )
-                            .allowsHitTesting(false)
-                        }
                     } else {
                         Text("Start the camera to see your hands here.")
                             .foregroundStyle(.white.opacity(0.8))
@@ -199,12 +185,34 @@ private struct StudioView: View {
                 }
                 .frame(height: previewExpanded ? 430 : 250)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(alignment: .topTrailing) {
+                    if model.tracking && (model.trainingID == selection || model.recordingResult?.gestureID == selection) {
+                        RecordingOverlay(
+                            countdown: model.trainingCountdown,
+                            recording: model.recording,
+                            progress: model.recordingProgress,
+                            result: model.recordingResult
+                        )
+                        .frame(width: previewExpanded ? 190 : 160)
+                        .padding(10)
+                        .allowsHitTesting(false)
+                    }
+                }
                 HStack {
                     Text("FaceTime camera · \(model.skeletons.count) hands visible")
                     Spacer()
+                    if let index = selectedIndex {
+                        Button {
+                            model.train(model.settings.gestures[index].id)
+                        } label: {
+                            Label(model.trainingID == selection ? (model.recording ? "Recording…" : "Get ready…") : "Record example", systemImage: "record.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(!model.tracking || model.trainingID != nil)
+                    }
                     Button(previewExpanded ? "Smaller view" : "Larger view") { previewExpanded.toggle() }
                 }
-                .font(.caption)
                     if let index = selectedIndex {
                         Divider()
                         Text("Action").font(.title3.bold())
@@ -435,43 +443,36 @@ private struct RecordingOverlay: View {
     let result: RecordingResult?
 
     var body: some View {
-        VStack {
-            Spacer()
-            VStack(spacing: 10) {
-                if countdown > 0 {
-                    Text("GET READY")
-                        .font(.headline)
-                    Text("\(countdown)")
-                        .font(.system(size: 96, weight: .heavy, design: .rounded))
-                        .contentTransition(.numericText())
-                    Text("Start when the countdown ends")
-                        .font(.callout)
-                } else if recording {
-                    Text("●  RECORDING — DO THE GESTURE NOW")
-                        .font(.headline)
-                        .foregroundStyle(.red)
-                    ProgressView(value: progress)
-                        .tint(.red)
-                        .frame(width: 260)
-                    Text("Keep your hands in view until the bar is full")
-                        .font(.callout)
-                } else if let result {
-                    Image(systemName: result.succeeded ? "checkmark.circle.fill" : "arrow.clockwise.circle.fill")
-                        .font(.system(size: 44))
-                        .foregroundStyle(result.succeeded ? .green : .orange)
-                    Text(result.succeeded ? "EXAMPLE SAVED" : "TRY AGAIN")
-                        .font(.headline)
-                    Text(result.message)
-                        .font(.callout)
-                        .multilineTextAlignment(.center)
-                }
+        VStack(spacing: 8) {
+            if countdown > 0 {
+                Text("GET READY")
+                    .font(.caption.bold())
+                Text("\(countdown)")
+                    .font(.system(size: 64, weight: .heavy, design: .rounded))
+                    .contentTransition(.numericText())
+            } else if recording {
+                Text("● RECORDING")
+                    .font(.caption.bold())
+                    .foregroundStyle(.red)
+                Text("Do the gesture now")
+                    .font(.caption)
+                ProgressView(value: progress)
+                    .tint(.red)
+            } else if let result {
+                Image(systemName: result.succeeded ? "checkmark.circle.fill" : "arrow.clockwise.circle.fill")
+                    .font(.system(size: 32))
+                    .foregroundStyle(result.succeeded ? .green : .orange)
+                Text(result.succeeded ? "EXAMPLE SAVED" : "TRY AGAIN")
+                    .font(.caption.bold())
+                Text(result.message)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
             }
-            .foregroundStyle(.white)
-            .padding(24)
-            .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.bottom, 24)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity)
+        .padding(12)
+        .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 }
