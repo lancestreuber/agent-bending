@@ -295,10 +295,10 @@ private struct StudioView: View {
             .font(.caption).foregroundStyle(.secondary)
         TextField("For example: type 👍 where I’m writing", text: $actionDescription)
             .textFieldStyle(.roundedBorder)
-            .onSubmit { model.planAction(actionDescription, for: id) }
+            .onSubmit { model.planAction(actionDescription, for: id, forceScript: true) }
         HStack {
-            Button(model.codexBusy ? "Codex is working…" : "Set up with Codex") {
-                model.planAction(actionDescription, for: id)
+            Button(model.codexBusy ? "Codex is working…" : "Build custom workflow with Codex") {
+                model.planAction(actionDescription, for: id, forceScript: true)
             }
             .buttonStyle(.borderedProminent)
             .disabled(actionDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.codexBusy)
@@ -314,7 +314,7 @@ private struct StudioView: View {
                     Text("Codex needs one detail").font(.headline)
                     Text(proposal.question)
                 } else {
-                    Text("Codex suggests: \(proposal.summary)").font(.headline)
+                    Text(proposal.action == "script" ? "Custom workflow: \(proposal.summary)" : "Codex suggests: \(proposal.summary)").font(.headline)
                     Text("\(proposal.resolvedAction?.rawValue ?? "Action")\(proposal.argument.isEmpty ? "" : ": \(proposal.argument)")")
                         .font(.caption).foregroundStyle(.secondary)
                     if proposal.action == "script" {
@@ -357,7 +357,7 @@ private struct StudioView: View {
             Button("Refresh list") { model.refreshActions() }
             Spacer()
         }
-        Text("Your description is sent through your Codex CLI session. The command list works offline.")
+        Text("Codex writes a new local script for your description. Review it before assigning it. The command list works offline.")
             .font(.caption).foregroundStyle(.secondary)
         if action == .typeText || action == .openApp || action == .shortcut {
             TextField(action == .typeText ? "Text to type" : action == .openApp ? "App name" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
@@ -367,7 +367,7 @@ private struct StudioView: View {
             HStack {
                 Button(model.scriptTestBusy ? "Running…" : "Run script once") { model.testScript(for: id) }
                     .disabled(model.scriptTestBusy)
-                Text("Studio pauses gestures. This button tests the saved script once.").font(.caption).foregroundStyle(.secondary)
+                Text("Runs the saved script once, even while Studio has focus.").font(.caption).foregroundStyle(.secondary)
             }
             if !model.scriptTestResult.isEmpty {
                 Text(model.scriptTestResult)
@@ -375,6 +375,11 @@ private struct StudioView: View {
                     .textSelection(.enabled)
                 Text("If you send feedback, the test result is shared with Codex so it can revise the action.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            DisclosureGroup("Saved script file") {
+                Text(ScriptAction.url(for: id).path)
+                    .font(.caption2)
+                    .textSelection(.enabled)
             }
         }
         DisclosureGroup("Advanced action fields") {
@@ -385,8 +390,7 @@ private struct StudioView: View {
                 TextField("Command identifier", text: gestureBinding(index, \.argument))
             }
             TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
-            if action == .wisprStart || action == .wisprFinish || action == .wisprCancel {
-                TextField("Wispr start / finish shortcut", text: settingBinding(\.wisprToggleShortcut))
+            if action == .wisprCancel {
                 TextField("Wispr cancel shortcut", text: settingBinding(\.wisprCancelShortcut))
             }
         }
@@ -429,7 +433,7 @@ private struct StudioView: View {
     private func sendActionFeedback(_ id: UUID) {
         let feedback = actionFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !feedback.isEmpty else { return }
-        model.planAction(actionDescription, for: id, feedback: feedback)
+        model.planAction(actionDescription, for: id, feedback: feedback, forceScript: true)
         actionFeedback = ""
     }
 

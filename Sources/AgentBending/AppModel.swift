@@ -75,7 +75,6 @@ extension AppSettings {
     private var activationGate = GestureActivationGate()
     private var focusGate = GestureFocusGate()
     private var resumeArmed = false
-    private var wisprActive = false
     private var lastIndicatorAt = Date.distantPast
     private var dynamicGreenUntil: [UUID: Date] = [:]
     private var rawIndicators: [UUID: GestureIndicator] = [:]
@@ -270,7 +269,7 @@ extension AppSettings {
         status = "Assigned: \(choice.title)"
     }
 
-    func planAction(_ description: String, for id: UUID, feedback: String = "") {
+    func planAction(_ description: String, for id: UUID, feedback: String = "", forceScript: Bool = false) {
         let reply = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (reply.isEmpty ? description : codexOriginalRequest).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !codexBusy, !request.isEmpty, settings.gestures.contains(where: { $0.id == id }) else { return }
@@ -283,7 +282,7 @@ extension AppSettings {
         codexProposal = nil
         codexProposalID = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try CodexActionPlanner.plan(request, previous: previous, feedback: reply, testResult: lastTest) }
+            let result = Result { try CodexActionPlanner.plan(request, previous: previous, feedback: reply, testResult: lastTest, forceScript: forceScript) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.codexBusy = false
@@ -573,14 +572,14 @@ extension AppSettings {
         switch gesture.action {
         case .toggleArm: toggleArmed()
         case .wisprStart:
-            guard !wisprActive else { return }
-            if sendShortcut(settings.wisprToggleShortcut) { wisprActive = true; status = "Wispr started" }
+            requestWispr("start-hands-free", gesture: gesture)
         case .wisprFinish:
-            guard wisprActive else { status = "Wispr state unknown; start it with a gesture first"; return }
-            if sendShortcut(settings.wisprToggleShortcut) { wisprActive = false; status = "Wispr finished" }
+            requestWispr("stop-hands-free", gesture: gesture)
         case .wisprCancel:
-            guard wisprActive else { return }
-            if sendShortcut(settings.wisprCancelShortcut) { wisprActive = false; status = "Wispr cancelled" }
+            if sendShortcut(settings.wisprCancelShortcut) {
+                status = "Wispr cancel shortcut sent"
+                DiagnosticLog.record("wispr_cancel_shortcut_sent", gesture: gesture)
+            }
         case .openApp:
             let name = gesture.argument.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { status = "Set an app name for \(gesture.name)"; return }
@@ -619,6 +618,25 @@ extension AppSettings {
             runBrowser(gesture.argument)
         case .herdr:
             runHerdr(gesture.argument)
+        }
+    }
+
+    private func requestWispr(_ command: String, gesture: GestureTemplate) {
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.electron.wispr-flow") != nil else {
+            status = "Wispr Flow is not installed."
+            DiagnosticLog.record("wispr_app_missing", gesture: gesture)
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-g", "wispr-flow://\(command)"]
+        do {
+            try process.run()
+            status = command == "start-hands-free" ? "Requested Wispr start" : "Requested Wispr finish"
+            DiagnosticLog.record(command == "start-hands-free" ? "wispr_start_dispatched" : "wispr_finish_dispatched", gesture: gesture)
+        } catch {
+            status = "Could not contact Wispr Flow: \(error.localizedDescription)"
+            DiagnosticLog.record("wispr_dispatch_failed", gesture: gesture)
         }
     }
 

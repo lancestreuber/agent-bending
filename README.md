@@ -33,7 +33,7 @@ Start tracking from the **Agent Bending** menu bar icon. The first start should 
 2. Click **Add**, give the gesture a name, and choose **Hold**, **Movement**, or **Auto** under **Gesture settings**. Hold is for a handshape; Movement is for a swipe or other motion. Auto judges the recordings.
 3. Click **Record example**. Wait for the 3–2–1 countdown, then perform the gesture while the recording bar is visible. The app confirms whether it saved the example.
 4. Record at least five examples. Eight to twelve, with small natural variations, is a useful starting set. Use the red, yellow, and green lights in the list to practice. The lights begin comparing after the first example; an action needs five.
-5. Below the camera, describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Turn off Practice mode, click into another app, and make a fresh gesture to try it. Tracking arms automatically by default. You can change that under **Tracking settings**.
+5. Below the camera, describe what the gesture should do and choose **Build custom workflow with Codex**, or pick a command from the list. Review the script Codex writes, then choose **Use this action**. Turn off Practice mode, click into another app, and make a fresh gesture to try it. Tracking arms automatically by default. You can change that under **Tracking settings**.
 
 Studio pauses gesture actions while it is the active app. Click into another app to use gestures; returning to Studio pauses them again. A pose still held when you switch apps stays blocked until you release it; other gestures remain available. Studio's **Stop tracking** button stops the camera and gesture actions everywhere. The menu bar **Practice mode** is a separate manual override. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Use both hands** under **Hand requirements**; both hands must stay visible for the match.
 
@@ -45,12 +45,12 @@ Studio pauses gesture actions while it is the active app. Click into another app
 | Text | Type an emoji or short phrase at the focused text cursor | Requires Accessibility permission. |
 | Shortcuts | `cmd+shift+t`, `ctrl+up` | Requires Accessibility permission. |
 | Browser | Next tab, back, reload | Works when Brave, Chrome, or Safari is in front. |
-| Wispr Flow | Start, finish, cancel dictation | Set the same hands-free toggle and cancel shortcuts in Wispr Flow and Studio. |
+| Wispr Flow | Start and finish hands-free dictation; cancel | Start and finish use Wispr's background URL commands. Cancel sends your configured shortcut. |
 | Karabiner | App launches and simple key rules | The picker reads the selected local Karabiner profile; it does not run arbitrary shell commands from that profile. |
 | Herdr | Tabs, panes, workspace picker | Requires a supported terminal window titled Herdr. |
 | Custom script | A local Bash script for an action outside the built-in list | Review the script before assigning it; use **Run script once** to test and send feedback to Codex. |
 
-The **Action** section sits directly under the camera: describe the result, review the suggestion, and assign it. If Codex needs a detail, answer its question in the feedback box. If a custom script needs a change, describe what happened there; a **Run script once** result is included with the feedback. Scripts run with your Mac user permissions, so read the proposed code before assigning it. The command list works without Codex. For manual bindings, expand **Advanced action fields**.
+The **Action** section sits directly under the camera. **Build custom workflow with Codex** makes Codex write a new Bash script for that gesture, rather than choose a command from the list. You can read the proposed script before assigning it and see where the saved file lives afterward. If Codex needs a detail, answer its question in the feedback box. If the script needs a change, describe what happened there; a **Run script once** result is included with the feedback. Scripts run with your Mac user permissions, so read the code before assigning it. The command list works without Codex. For manual bindings, expand **Advanced action fields**.
 
 `scripts/bind-gesture.py --list` shows saved gestures. The script can update a binding and tell the running app to reload it; run `python3 scripts/bind-gesture.py --help` for its options.
 
@@ -62,14 +62,13 @@ Camera frames are processed on your Mac. The app saves gesture examples as hand 
 
 For debugging, Agent Bending writes daily event logs to `~/Library/Logs/AgentBending/`. They show tracking, focus changes, recognized gestures, blocked repeats, and action attempts. They do not contain camera frames, dictated speech, text inserted by a gesture, or custom script contents.
 
-Agent Bending does not need a network connection for recognition or commands from the list. If you use **Set up with Codex**, your action description, feedback, and script test result are sent through your Codex CLI session. The app uses that existing login; it has no separate sign-in. Codex prepares a suggestion but does not run a script while planning. Camera access is needed for tracking; Accessibility access is needed to send simulated keys or text.
+Agent Bending does not need a network connection for recognition or commands from the list. If you use **Build custom workflow with Codex**, your action description, feedback, and script test result are sent through your Codex CLI session. The app uses that existing login; it has no separate sign-in. Codex prepares a script but does not run it while planning. Camera access is needed for tracking; Accessibility access is needed to send simulated keys or text.
 
 ## Limits
 
 - Camera capture currently uses the MacBook's built-in wide-angle camera. External cameras and iPhone Continuity Camera are not selectable.
 - Gesture matching uses saved examples and simple distance thresholds. Train and practice in your normal lighting and camera position. Similar gestures can still be confused.
-- The ASL T panel is visual guidance only. It does not certify a sign or decide which action runs.
-- Wispr Flow and Herdr are controlled through configured keyboard shortcuts, not private APIs. Their shortcuts and window titles need to match your setup.
+- Wispr Flow's hands-free URL commands are present in current Mac builds but are not part of its documented public API. A future Wispr update could change them. Herdr is controlled through keyboard shortcuts and requires the expected window title.
 
 ## Develop
 

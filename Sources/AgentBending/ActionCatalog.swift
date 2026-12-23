@@ -24,8 +24,8 @@ enum ActionCatalog {
     static func available() -> [ActionChoice] {
         var choices: [ActionChoice] = [
             .init("arm", "Agent Bending", "Arm or disarm gestures", "", .toggleArm),
-            .init("wispr.start", "Wispr Flow", "Start dictation", "Uses your configured Wispr toggle", .wisprStart),
-            .init("wispr.finish", "Wispr Flow", "Finish dictation", "Uses your configured Wispr toggle", .wisprFinish),
+            .init("wispr.start", "Wispr Flow", "Start dictation", "Starts Wispr hands-free mode", .wisprStart),
+            .init("wispr.finish", "Wispr Flow", "Finish dictation", "Stops Wispr hands-free mode", .wisprFinish),
             .init("wispr.cancel", "Wispr Flow", "Cancel dictation", "Uses your configured cancel shortcut", .wisprCancel),
             .init("browser.next", "Browser", "Next tab", "Brave, Chrome, or Safari", .browser, "nextTab"),
             .init("browser.previous", "Browser", "Previous tab", "Brave, Chrome, or Safari", .browser, "previousTab"),

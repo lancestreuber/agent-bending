@@ -66,7 +66,7 @@ enum PlannerError: LocalizedError {
 }
 
 enum CodexActionPlanner {
-    static func plan(_ description: String, previous: CodexActionProposal? = nil, feedback: String = "", testResult: String = "") throws -> CodexActionProposal {
+    static func plan(_ description: String, previous: CodexActionProposal? = nil, feedback: String = "", testResult: String = "", forceScript: Bool = false) throws -> CodexActionProposal {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = [
             home.appendingPathComponent(".local/bin/codex"),
@@ -81,10 +81,13 @@ enum CodexActionPlanner {
         defer { try? FileManager.default.removeItem(at: directory) }
         let schemaURL = directory.appendingPathComponent("action.schema.json")
         let outputURL = directory.appendingPathComponent("action.json")
+        let allowedActions = forceScript
+            ? ["script", "question", "unsupported"]
+            : ["typeText", "openApp", "shortcut", "browser", "herdr", "wisprStart", "wisprFinish", "wisprCancel", "toggleArm", "script", "question", "unsupported"]
         let schema: [String: Any] = [
             "type": "object", "additionalProperties": false,
             "properties": [
-                "action": ["type": "string", "enum": ["typeText", "openApp", "shortcut", "browser", "herdr", "wisprStart", "wisprFinish", "wisprCancel", "toggleArm", "script", "question", "unsupported"]],
+                "action": ["type": "string", "enum": allowedActions],
                 "argument": ["type": "string"],
                 "appFilter": ["type": "string"],
                 "summary": ["type": "string"],
@@ -97,17 +100,19 @@ enum CodexActionPlanner {
         let priorJSON = previous.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "none"
         let prompt = """
         Help a Mac user set up one gesture action. Return only the requested JSON object. Keep summary short and plain.
+        \(forceScript ? "Create a new Bash workflow script for this request. Do not select a built-in action. Ask one question if a needed detail is missing." : "Use a built-in action when it exactly fits; otherwise create a Bash workflow script.")
         Supported actions:
         - typeText: insert the exact requested text or emoji at the focused text cursor. argument is the exact text.
         - openApp: activate an installed Mac app by name. argument is the app name.
         - shortcut: send a keyboard shortcut. argument uses cmd, ctrl, opt, shift, fn plus one key, such as cmd+shift+t.
         - browser: argument is nextTab, previousTab, newTab, back, forward, or reload.
         - herdr: argument is nextTab, previousTab, nextPane, previousPane, or workspaces.
-        - wisprStart, wisprFinish, wisprCancel, toggleArm: argument is empty.
+        - wisprStart, wisprFinish, wisprCancel, toggleArm: argument is empty. Wispr start and finish use the app's hands-free URL routes, not simulated Fn+Space.
         - script: for a custom local action that cannot be expressed above. Put a complete Bash script in script, starting with #!/bin/bash and set -euo pipefail. The app stores it locally and runs it only after the user reviews and enables it. Do not include credentials, hardcoded home paths, destructive file operations, or unexpected network calls. Do only what the request requires.
         - question: if a detail needed to make the action work is missing. Put one clear question in question. The user can reply and you will get another turn.
+        For a custom Wispr Flow workflow, the installed Mac app accepts wispr-flow://start-hands-free and wispr-flow://stop-hands-free. Use /usr/bin/open -g with those URLs so the text field keeps focus.
         Use appFilter only if the person explicitly asks for a specific app. Otherwise use an empty string.
-        Use empty strings for unused argument, script, and question fields. Prefer a built-in action when it fits. If the request cannot be implemented locally, return unsupported with a short explanation in summary. Do not invent an app shortcut or claim the action is configured. If feedback reports a failure, revise the previous proposal or ask for needed context.
+        Use empty strings for unused argument, script, and question fields. If the request cannot be implemented locally, return unsupported with a short explanation in summary. Do not invent an app shortcut or claim the action is configured. If feedback reports a failure, revise the previous proposal or ask for needed context.
         Request: \(description)
         Previous proposal: \(priorJSON)
         User feedback: \(feedback.isEmpty ? "none" : feedback)
@@ -134,6 +139,9 @@ enum CodexActionPlanner {
             throw PlannerError.failed
         }
         try proposal.validate()
+        if forceScript && !["script", "question"].contains(proposal.action) {
+            throw PlannerError.invalid("Codex did not create a custom script. Try a more specific request.")
+        }
         return proposal
     }
 }
