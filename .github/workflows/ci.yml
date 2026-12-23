@@ -1,0 +1,17 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check gesture core
+        run: bash scripts/test-core.sh
+      - name: Build app
+        run: swift build -c release

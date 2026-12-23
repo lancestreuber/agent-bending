@@ -6,24 +6,7 @@ import Foundation
 import AVFoundation
 
 struct AppSettings: Codable {
-    var gestures: [GestureTemplate] = {
-        var arm = GestureTemplate(name: "Open palm: arm / disarm", action: .toggleArm)
-        var start = GestureTemplate(name: "Pinch outward: start Wispr", action: .wisprStart)
-        var finish = GestureTemplate(name: "Grab inward: finish Wispr", action: .wisprFinish)
-        var cancel = GestureTemplate(name: "Two fists: cancel Wispr", action: .wisprCancel)
-        cancel.requiresLeftFist = true
-        cancel.requiresTwoHands = true
-        var discord = GestureTemplate(name: "Left fist + D: Discord", action: .openApp)
-        discord.argument = "Discord"
-        discord.requiresLeftFist = true
-        discord.requiresTwoHands = true
-        var terminal = GestureTemplate(name: "Left fist + T: Terminal", action: .openApp)
-        terminal.argument = "Terminal"
-        terminal.requiresLeftFist = true
-        terminal.requiresTwoHands = true
-        terminal.isASLTReference = true
-        return [arm, start, finish, cancel, discord, terminal]
-    }()
+    var gestures: [GestureTemplate] = []
     var wisprToggleShortcut = "fn+space"
     var wisprCancelShortcut = "escape"
     var practiceMode = true
