@@ -302,6 +302,19 @@ private struct StudioView: View {
             Text("This gesture runs only while \(model.settings.gestures[index].appFilter) is the active app. Studio shows handshape matches even when this rule would block the action.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        if action == .runScript {
+            HStack {
+                Button(model.scriptTestBusy ? "Running…" : "Run saved script once") { model.testScript(for: id) }
+                    .disabled(model.scriptTestBusy)
+                Text("Runs the real workflow, including any messages or other effects.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.scriptTestGestureID == id && !model.scriptTestResult.isEmpty {
+                Text(model.scriptTestResult).font(.caption).textSelection(.enabled)
+                Text("This result is shared with Codex if you send feedback.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
         TextField("For example: type 👍 where I’m writing", text: $actionDescription)
             .textFieldStyle(.roundedBorder)
             .onSubmit { model.planAction(actionDescription, for: id, forceScript: true) }
@@ -326,6 +339,8 @@ private struct StudioView: View {
                     Text("Proposed workflow").font(.headline)
                     Text(proposal.summary)
                     if proposal.action == "script" {
+                        Text("Syntax checked, but not run. After assigning it, use Run script once to test the result.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Text("How it works").font(.subheadline.bold())
                         ForEach(proposal.steps.indices, id: \.self) { step in
                             Text("\(step + 1). \(proposal.steps[step])")
@@ -384,18 +399,6 @@ private struct StudioView: View {
                 .textFieldStyle(.roundedBorder)
         }
         if action == .runScript {
-            HStack {
-                Button(model.scriptTestBusy ? "Running…" : "Run script once") { model.testScript(for: id) }
-                    .disabled(model.scriptTestBusy)
-                Text("Runs the saved script once, even while Studio has focus.").font(.caption).foregroundStyle(.secondary)
-            }
-            if !model.scriptTestResult.isEmpty {
-                Text(model.scriptTestResult)
-                    .font(.caption)
-                    .textSelection(.enabled)
-                Text("If you send feedback, the test result is shared with Codex so it can revise the action.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             DisclosureGroup("Saved script file") {
                 Text(ScriptAction.url(for: id).path)
                     .font(.caption2)

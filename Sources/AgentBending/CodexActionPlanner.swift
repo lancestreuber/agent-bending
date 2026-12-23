@@ -47,6 +47,7 @@ struct CodexActionProposal: Codable {
                                   access.isEmpty || access.count > 300 || changes.isEmpty || changes.count > 300) {
             throw PlannerError.invalid("Codex did not explain what the workflow does, uses, and changes.")
         }
+        if action == "script" { try ScriptSyntaxValidator.check(script) }
         let commands: [String: Set<String>] = [
             "browser": ["nextTab", "previousTab", "newTab", "back", "forward", "reload"],
             "herdr": ["nextTab", "previousTab", "nextPane", "previousPane", "workspaces"]
@@ -88,7 +89,6 @@ enum CodexActionPlanner {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let schemaURL = directory.appendingPathComponent("action.schema.json")
-        let outputURL = directory.appendingPathComponent("action.json")
         let allowedActions = forceScript
             ? ["script", "question", "unsupported"]
             : ["typeText", "openApp", "shortcut", "browser", "herdr", "wisprStart", "wisprFinish", "wisprCancel", "toggleArm", "script", "question", "unsupported"]
@@ -130,30 +130,45 @@ enum CodexActionPlanner {
         User feedback: \(feedback.isEmpty ? "none" : feedback)
         Last test result: \(testResult.isEmpty ? "none" : testResult)
         """
-        let process = Process()
-        process.executableURL = cli
-        process.currentDirectoryURL = directory
-        process.arguments = ["exec", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--output-schema", schemaURL.path, "--output-last-message", outputURL.path, "-"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let input = Pipe()
-        process.standardInput = input
-        do { try process.run() } catch { throw PlannerError.failed }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
-            if process.isRunning { process.terminate() }
+        var correction = ""
+        for attempt in 0..<3 {
+            let outputURL = directory.appendingPathComponent("action-\(attempt).json")
+            let process = Process()
+            process.executableURL = cli
+            process.currentDirectoryURL = directory
+            process.arguments = ["exec", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--output-schema", schemaURL.path, "--output-last-message", outputURL.path, "-"]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            let input = Pipe()
+            process.standardInput = input
+            do { try process.run() } catch { throw PlannerError.failed }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+                if process.isRunning { process.terminate() }
+            }
+            input.fileHandleForWriting.write(Data((prompt + correction).utf8))
+            try? input.fileHandleForWriting.close()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0,
+                  let data = try? Data(contentsOf: outputURL),
+                  let proposal = try? JSONDecoder().decode(CodexActionProposal.self, from: data) else {
+                throw PlannerError.failed
+            }
+            do { try proposal.validate() }
+            catch {
+                guard proposal.action == "script", attempt < 2 else { throw error }
+                correction = """
+
+                The previous script failed a local validation check: \(error.localizedDescription)
+                Fix it and return a complete new JSON proposal. Keep the user's intended behavior.
+                Previous proposal: \(String(decoding: data, as: UTF8.self))
+                """
+                continue
+            }
+            if forceScript && !["script", "question"].contains(proposal.action) {
+                throw PlannerError.invalid("Codex did not create a custom script. Try a more specific request.")
+            }
+            return proposal
         }
-        input.fileHandleForWriting.write(Data(prompt.utf8))
-        try? input.fileHandleForWriting.close()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0,
-              let data = try? Data(contentsOf: outputURL),
-              let proposal = try? JSONDecoder().decode(CodexActionProposal.self, from: data) else {
-            throw PlannerError.failed
-        }
-        try proposal.validate()
-        if forceScript && !["script", "question"].contains(proposal.action) {
-            throw PlannerError.invalid("Codex did not create a custom script. Try a more specific request.")
-        }
-        return proposal
+        throw PlannerError.failed
     }
 }

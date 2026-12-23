@@ -60,6 +60,7 @@ extension AppSettings {
     @Published private(set) var codexTargetID: UUID?
     @Published private(set) var scriptTestBusy = false
     @Published private(set) var scriptTestResult = ""
+    @Published private(set) var scriptTestGestureID: UUID?
 
     private let camera = CameraService()
     var previewSession: AVCaptureSession { camera.previewSession }
@@ -274,8 +275,8 @@ extension AppSettings {
         let request = (reply.isEmpty ? description : codexOriginalRequest).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !codexBusy, !request.isEmpty, settings.gestures.contains(where: { $0.id == id }) else { return }
         let previous = reply.isEmpty ? nil : codexProposal
-        let lastTest = reply.isEmpty ? "" : scriptTestResult
-        if reply.isEmpty { codexOriginalRequest = request; scriptTestResult = "" }
+        let lastTest = reply.isEmpty || scriptTestGestureID != id ? "" : scriptTestResult
+        if reply.isEmpty { codexOriginalRequest = request; scriptTestResult = ""; scriptTestGestureID = nil }
         codexBusy = true
         codexTargetID = id
         codexMessage = "Asking Codex to prepare an action…"
@@ -291,7 +292,7 @@ extension AppSettings {
                 case .success(let proposal):
                     self.codexProposal = proposal
                     self.codexProposalID = id
-                    self.codexMessage = proposal.action == "question" ? proposal.question : "Review the action, then use it."
+                    self.codexMessage = proposal.action == "question" ? proposal.question : "Syntax checked. Review the action, then use it."
                 case .failure(let error):
                     self.codexMessage = error.localizedDescription
                 }
@@ -309,21 +310,25 @@ extension AppSettings {
         apply(ActionChoice("codex", "Codex", proposal.summary, "", action, proposal.argument, proposal.appFilter), to: id)
         codexProposal = proposal
         codexProposalID = id
-        codexMessage = "Action assigned."
+        codexMessage = "Action assigned. Run the script once to test what it does."
     }
 
     func testScript(for id: UUID) {
         guard studioOpen, !scriptTestBusy,
               settings.gestures.contains(where: { $0.id == id && $0.action == .runScript }) else { return }
         scriptTestBusy = true
+        scriptTestGestureID = id
         scriptTestResult = "Running the saved script once…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = ScriptAction.run(id)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.scriptTestBusy = false
-                self.scriptTestResult = (result.succeeded ? "Succeeded: " : "Failed: ") + result.message
+                self.scriptTestResult = (result.succeeded ? "Script exited successfully: " : "Script failed: ") + result.message
                 self.codexMessage = "Test finished. You can describe what to change below."
+                if let gesture = self.settings.gestures.first(where: { $0.id == id }) {
+                    DiagnosticLog.record(result.succeeded ? "script_test_succeeded" : "script_test_failed", gesture: gesture)
+                }
             }
         }
     }
