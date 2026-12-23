@@ -429,6 +429,16 @@ private struct StudioView: View {
         }
         Text("Lower tolerance reduces accidental matches. Train and test in the same camera position.")
             .font(.caption).foregroundStyle(.secondary)
+        if GestureMatcher.isDynamic(model.settings.gestures[index]) {
+            HStack {
+                Text("Speed flexibility")
+                Slider(value: gestureBinding(index, \.speedFlexibility), in: 0...1, step: 0.05)
+                Text(model.settings.gestures[index].speedFlexibility.formatted(.number.precision(.fractionLength(2))))
+                    .monospacedDigit().frame(width: 38)
+            }
+            Text("Higher allows the same movement at different speeds. Match tolerance above controls how closely the hand path must match your recordings.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         DisclosureGroup("Hand requirements") {
             Toggle("Use both hands", isOn: twoHandBinding(index))
             Toggle("Require left fist throughout", isOn: leftFistBinding(index))

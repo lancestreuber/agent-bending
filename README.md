@@ -37,6 +37,8 @@ Start tracking from the **Agent Bending** menu bar icon. The first start should 
 
 Studio pauses gesture actions while it is the active app. Click into another app to use gestures; returning to Studio pauses them again. A pose still held when you switch apps stays blocked until you release it; other gestures remain available. Studio's **Stop tracking** button stops the camera and gesture actions everywhere. The menu bar **Practice mode** is a separate manual override. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Use both hands** under **Hand requirements**; both hands must stay visible for the match.
 
+For a movement gesture, **Speed flexibility** controls how much its timing can differ from your recordings. **Match tolerance** controls how closely the hand path must match. Start with the defaults; raise Speed flexibility for the same movement performed at different speeds, or lower Match tolerance if unrelated motions trigger it.
+
 ## Commands you can assign
 
 | Category | Examples | Notes |

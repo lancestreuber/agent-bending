@@ -477,7 +477,7 @@ extension AppSettings {
         }
         guard trainingID == nil else { return }
         recent.append(sample)
-        if recent.count > 60 { recent.removeFirst() }
+        if recent.count > 100 { recent.removeFirst() }
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
             let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, ignoreAppFilter: studioFocused)

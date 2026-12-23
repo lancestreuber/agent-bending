@@ -94,8 +94,7 @@ import Foundation
         precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.15)))
         precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.30)))
         precondition(activationGate.observe(solo, at: started.addingTimeInterval(0.36)))
-        precondition(!activationGate.observe(motionTemplate, at: started))
-        precondition(activationGate.observe(motionTemplate, at: started.addingTimeInterval(0.11)))
+        precondition(activationGate.observe(motionTemplate, at: started))
 
         var focusGate = GestureFocusGate()
         focusGate.resume(blocking: [solo.id])
@@ -131,6 +130,28 @@ import Foundation
         precondition(GestureMatcher.movementRange(quickFrames, requireCompletion: true) != nil)
         precondition(GestureMatcher.bestMatch(quickSamples, templates: [shortMotion], app: "Brave Browser") != nil)
         precondition(GestureMatcher.bestMatch(Array(quickSamples.dropLast(5)), templates: [shortMotion], app: "Brave Browser") == nil)
+        let slowFrames = Array(repeating: movingFrame(0), count: 3)
+            + (0..<31).map { movingFrame(Double($0) * 0.275 / 30) }
+            + Array(repeating: movingFrame(0.275), count: 8)
+        let slowSamples = slowFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
+        precondition(GestureMatcher.movementRange(slowFrames, requireCompletion: true) != nil)
+        precondition(GestureMatcher.bestMatch(slowSamples, templates: [shortMotion], app: "Brave Browser") != nil)
+        let fastFrames = Array(repeating: movingFrame(0), count: 3)
+            + (0..<4).map { movingFrame(Double($0) * 0.275 / 3) }
+            + Array(repeating: movingFrame(0.275), count: 5)
+        let fastSamples = fastFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
+        precondition(GestureMatcher.bestMatch(fastSamples, templates: [shortMotion], app: "Brave Browser") != nil)
+        let oppositeFrames = slowFrames.map { frame -> HandSample in
+            var opposite = frame
+            opposite[42] = -frame[42]
+            return HandSample(features: opposite, leftFeatures: nil, leftFist: false)
+        }
+        precondition(GestureMatcher.bestMatch(oppositeFrames, templates: [shortMotion], app: "Brave Browser") == nil)
+        let unevenFrames = [0.0, 0.005, 0.01, 0.015, 0.02, 0.03, 0.07, 0.15, 0.22, 0.275].map(movingFrame)
+        precondition(GestureMatcher.movementDistance(unevenFrames, preparedMotion, flexibility: 1)
+                     < GestureMatcher.movementDistance(unevenFrames, preparedMotion, flexibility: 0))
+        shortMotion.speedFlexibility = 0.2
+        precondition(try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(shortMotion)).speedFlexibility == 0.2)
 
         var held = GestureTemplate(name: "Open palm", action: .shortcut)
         held.motion = .hold
