@@ -100,30 +100,18 @@ private struct StudioMenuButton: View {
     }
 }
 
-private enum StudioPage: String, CaseIterable {
-    case train = "Train"
-    case action = "Action"
-}
-
 private struct StudioView: View {
     @ObservedObject var model: AppModel
     @State private var selection: UUID?
-    @State private var previewExpanded = true
+    @State private var previewExpanded = false
     @State private var actionDescription = ""
     @State private var actionFeedback = ""
-    @State private var page: StudioPage = .train
-
     private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
-    private var aslTFeedback: ASLTFeedback {
-        ASLTCoach.evaluate(model.skeletons.first(where: { $0.handedness == "Right" }) ?? model.skeletons.first)
-    }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Gestures").font(.title2.bold())
-                Text(model.tracking ? "Studio practice · commands paused" : "Camera stopped")
-                    .foregroundStyle(.secondary)
                 List {
                     ForEach(model.settings.gestures) { gesture in
                         Button {
@@ -156,8 +144,6 @@ private struct StudioView: View {
                     legendItem("Match", color: .green)
                 }
                 .font(.caption2)
-                Text("Lights compare after your first saved example. Five examples are needed before a gesture can run. Studio always pauses commands.")
-                    .font(.caption2).foregroundStyle(.secondary)
                 HStack {
                     Button("Add") {
                         model.addGesture()
@@ -175,13 +161,23 @@ private struct StudioView: View {
             .frame(width: 230)
             .padding()
             Divider()
-            VStack(spacing: 0) {
-                Picker("Studio section", selection: $page) {
-                    ForEach(StudioPage.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
-                }
-                .pickerStyle(.segmented)
-                .padding(16)
-                if page == .train {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let index = selectedIndex {
+                        HStack(spacing: 12) {
+                            TextField("Gesture name", text: gestureBinding(index, \.name))
+                                .font(.title2.bold())
+                            Button(model.recording && model.trainingID == selection ? "Recording…" : "Record example") {
+                                model.train(model.settings.gestures[index].id)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!model.tracking || model.trainingID != nil)
+                            Text("\(model.settings.gestures[index].examples.count) examples")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Select a gesture or add one.").font(.title3)
+                    }
                 ZStack {
                     Color.black
                     if model.tracking {
@@ -203,92 +199,32 @@ private struct StudioView: View {
                 }
                 .frame(height: previewExpanded ? 430 : 250)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .padding([.top, .horizontal], 16)
                 HStack {
-                    Text("MacBook FaceTime camera")
+                    Text("FaceTime camera · \(model.skeletons.count) hands visible")
                     Spacer()
-                    Button(previewExpanded ? "Smaller view" : "Wider view") { previewExpanded.toggle() }
+                    Button(previewExpanded ? "Smaller view" : "Larger view") { previewExpanded.toggle() }
                 }
                 .font(.caption)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 6)
-                HStack {
-                    Text("Hand tracking: \(model.skeletons.count) visible")
-                    Spacer()
-                    Text("Cyan: right · Yellow: left")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
-                if let index = selectedIndex, model.settings.gestures[index].isASLTReference {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("ASL T: \(aslTFeedback.summary)")
-                        HStack {
-                            Text(aslTFeedback.fingersCurled ? "✓ Fist" : "○ Curl fingers")
-                            Text(aslTFeedback.thumbInGap ? "✓ Thumb in gap" : "○ Move thumb between index and middle")
-                            Spacer()
-                            Link("Reference", destination: URL(string: "https://deafchildren.org/wp-content/uploads/2019/06/ASL-Alphabet-ASDC.pdf")!)
-                        }
-                        .font(.caption)
-                        Text("The camera shows a flat view, so this check cannot confirm thumb depth.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-                }
-                ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
                     if let index = selectedIndex {
+                        Divider()
+                        Text("Action").font(.title3.bold())
+                        actionEditor(index)
+                        Divider()
+                        Text("Gesture settings").font(.title3.bold())
                         trainingEditor(index)
                     } else {
-                        Text("Select a gesture or add one.").font(.title3)
-                        Text("Record at least five examples, then bind the gesture to a command. Eight to twelve varied recordings usually give the matcher a better range to compare.")
+                        Text("Record at least five examples, then describe what the gesture should do.")
                             .foregroundStyle(.secondary)
                     }
-                    Divider()
-                    Text("Wispr Flow shortcuts").font(.headline)
-                    Text("Set the same hands-free shortcut in Wispr Flow and here. Start and Finish use the same toggle; Cancel has a separate shortcut. Example: fn+space.")
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        Text("Hands-free toggle").frame(width: 150, alignment: .leading)
-                        TextField("fn+space", text: settingBinding(\.wisprToggleShortcut))
+                    DisclosureGroup("Tracking settings") {
+                        Toggle("Arm automatically when tracking starts", isOn: Binding(
+                            get: { model.settings.autoArmOnStart },
+                            set: { model.setAutoArm($0) }
+                        ))
                     }
-                    HStack {
-                        Text("Cancel").frame(width: 150, alignment: .leading)
-                        TextField("escape", text: settingBinding(\.wisprCancelShortcut))
-                    }
-                    Divider()
-                    Text("Status: \(model.status)").font(.caption).foregroundStyle(.secondary)
-                    Text(model.handSeen ? "Hand visible" : "No hand visible")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Toggle("Practice mode: show matches without running commands", isOn: Binding(
-                        get: { model.settings.practiceMode },
-                        set: { model.setPracticeMode($0) }
-                    ))
-                    Toggle("Arm automatically when tracking starts", isOn: Binding(
-                        get: { model.settings.autoArmOnStart },
-                        set: { model.setAutoArm($0) }
-                    ))
-                    Text("Studio always pauses commands. When you close it, tracking resumes armed if this setting is on.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(24)
+                .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            if let index = selectedIndex {
-                                actionEditor(index)
-                            } else {
-                                Text("Select a gesture on the left to set its action.")
-                                    .font(.title3)
-                            }
-                        }
-                        .padding(24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
             }
         }
     }
@@ -318,9 +254,9 @@ private struct StudioView: View {
 
     @ViewBuilder private func actionEditor(_ index: Int) -> some View {
         let id = model.settings.gestures[index].id
-        TextField("Gesture name", text: gestureBinding(index, \.name))
-            .font(.title2.bold())
-        Text("What should this gesture do?").font(.headline)
+        let action = model.settings.gestures[index].action
+        Text("Currently: \(action.rawValue)\(model.settings.gestures[index].argument.isEmpty ? "" : " · \(model.settings.gestures[index].argument)")")
+            .font(.caption).foregroundStyle(.secondary)
         TextField("For example: type 👍 where I’m writing", text: $actionDescription)
             .textFieldStyle(.roundedBorder)
             .onSubmit { model.planAction(actionDescription, for: id) }
@@ -385,11 +321,8 @@ private struct StudioView: View {
             Button("Refresh list") { model.refreshActions() }
             Spacer()
         }
-        Text("Codex uses your description to choose a supported action. Your description is sent to Codex. The list works without Codex.")
+        Text("Your description is sent through your Codex CLI session. The command list works offline.")
             .font(.caption).foregroundStyle(.secondary)
-        let action = model.settings.gestures[index].action
-        Text("Assigned: \(action.rawValue)\(model.settings.gestures[index].argument.isEmpty ? "" : " · \(model.settings.gestures[index].argument)")")
-            .font(.callout)
         if action == .typeText || action == .openApp || action == .shortcut {
             TextField(action == .typeText ? "Text to type" : action == .openApp ? "App name" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
                 .textFieldStyle(.roundedBorder)
@@ -416,16 +349,14 @@ private struct StudioView: View {
                 TextField("Command identifier", text: gestureBinding(index, \.argument))
             }
             TextField("Only in app (optional, exact app name)", text: gestureBinding(index, \.appFilter))
+            if action == .wisprStart || action == .wisprFinish || action == .wisprCancel {
+                TextField("Wispr start / finish shortcut", text: settingBinding(\.wisprToggleShortcut))
+                TextField("Wispr cancel shortcut", text: settingBinding(\.wisprCancelShortcut))
+            }
         }
     }
 
     @ViewBuilder private func trainingEditor(_ index: Int) -> some View {
-        let id = model.settings.gestures[index].id
-        TextField("Gesture name", text: gestureBinding(index, \.name))
-            .font(.title2.bold())
-        Toggle("Require two hands", isOn: twoHandBinding(index))
-        Toggle("Require left fist throughout", isOn: leftFistBinding(index))
-        Toggle("Show ASL T handshape guidance", isOn: gestureBinding(index, \.isASLTReference))
         Picker("Gesture motion", selection: gestureBinding(index, \.motion)) {
             ForEach(GestureMotion.allCases) { motion in Text(motion.rawValue).tag(motion) }
         }
@@ -447,21 +378,16 @@ private struct StudioView: View {
         }
         Text("Lower tolerance reduces accidental matches. Train and test in the same camera position.")
             .font(.caption).foregroundStyle(.secondary)
-        HStack {
-            Button(model.recording && model.trainingID == id ? "Recording…" : "Record example") { model.train(id) }
-                .buttonStyle(.borderedProminent)
-                .disabled(!model.tracking || model.trainingID != nil)
-                .accessibilityLabel("Record example")
-            Text("\(model.settings.gestures[index].examples.count) recorded · 5 needed")
-            if model.settings.gestures[index].examples.count > 0 {
-                Button("Clear examples") {
-                    model.settings.gestures[index].examples.removeAll()
-                    model.save()
-                }
+        DisclosureGroup("Hand requirements") {
+            Toggle("Use both hands", isOn: twoHandBinding(index))
+            Toggle("Require left fist throughout", isOn: leftFistBinding(index))
+        }
+        if model.settings.gestures[index].examples.count > 0 {
+            Button("Clear examples") {
+                model.settings.gestures[index].examples.removeAll()
+                model.save()
             }
         }
-        Text("Watch the camera view: 3, 2, 1, then perform the gesture while the red recording bar fills. A saved or retry message appears when recording ends. Keep both hands visible for a two-hand gesture. Actions run only while armed, except Arm / disarm.")
-            .font(.caption).foregroundStyle(.secondary)
     }
 
     private func sendActionFeedback(_ id: UUID) {

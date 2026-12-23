@@ -30,10 +30,10 @@ Start tracking from the **Agent Bending** menu bar icon. The first start should 
 ## Make your first gesture
 
 1. Open **Gesture Studio** from the menu bar and start the camera. You should see your hand and its tracked joints in the preview.
-2. Click **Add**, give the gesture a name, and choose **Hold**, **Movement**, or **Auto**. Hold is for a handshape; Movement is for a swipe or other motion. Auto judges the recordings.
+2. Click **Add**, give the gesture a name, and choose **Hold**, **Movement**, or **Auto** under **Gesture settings**. Hold is for a handshape; Movement is for a swipe or other motion. Auto judges the recordings.
 3. Click **Record example**. Wait for the 3–2–1 countdown, then perform the gesture while the recording bar is visible. The app confirms whether it saved the example.
 4. Record at least five examples. Eight to twelve, with small natural variations, is a useful starting set. Use the red, yellow, and green lights in the list to practice. The lights begin comparing after the first example; an action needs five.
-5. Open the **Action** tab. Describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Close Studio, turn off Practice mode, and start tracking to try it. Tracking arms automatically by default. You can change that in Studio.
+5. Below the camera, describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Close Studio, turn off Practice mode, and start tracking to try it. Tracking arms automatically by default. You can change that under **Tracking settings**.
 
 Studio never runs gesture actions while it is open. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Require two hands**; both hands must stay visible for the match.
 
@@ -50,7 +50,7 @@ Studio never runs gesture actions while it is open. A held gesture fires once un
 | Herdr | Tabs, panes, workspace picker | Requires a supported terminal window titled Herdr. |
 | Custom script | A local Bash script for an action outside the built-in list | Review the script before assigning it; use **Run script once** to test and send feedback to Codex. |
 
-The **Action** tab keeps the common path short: describe the result, review the suggestion, and assign it. If Codex needs a detail, answer its question in the feedback box. If a custom script needs a change, describe what happened there; a **Run script once** result is included with the feedback. Scripts run with your Mac user permissions, so read the proposed code before assigning it. The command list works without Codex. For manual bindings, expand **Advanced action fields**.
+The **Action** section sits directly under the camera: describe the result, review the suggestion, and assign it. If Codex needs a detail, answer its question in the feedback box. If a custom script needs a change, describe what happened there; a **Run script once** result is included with the feedback. Scripts run with your Mac user permissions, so read the proposed code before assigning it. The command list works without Codex. For manual bindings, expand **Advanced action fields**.
 
 `scripts/bind-gesture.py --list` shows saved gestures. The script can update a binding and tell the running app to reload it; run `python3 scripts/bind-gesture.py --help` for its options.
 
