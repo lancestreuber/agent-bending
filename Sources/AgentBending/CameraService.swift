@@ -78,12 +78,16 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         do {
             try VNImageRequestHandler(cvPixelBuffer: pixels, options: [:]).perform([request])
             let hands = request.results ?? []
-            let right = hands.first(where: { $0.chirality == .right }) ?? (hands.count == 1 ? hands.first : nil)
-            let left = hands.first(where: { $0.chirality == .left && $0 !== right })
+            let right = hands.first(where: { $0.chirality == .right })
+            let left = hands.first(where: { $0.chirality == .left })
             let rightFeatures = right.flatMap(Self.makeFeatures)
             let leftFeatures = left.flatMap(Self.makeFeatures)
-            let sample = rightFeatures.map {
-                HandSample(features: $0, leftFeatures: leftFeatures, leftFist: left.map(Self.isFist) ?? false)
+            let sample = (rightFeatures ?? leftFeatures).map { primary -> HandSample in
+                var sample = HandSample(features: primary, leftFeatures: leftFeatures,
+                                        leftFist: left.map(Self.isFist) ?? false)
+                sample.rightVisible = rightFeatures != nil
+                sample.rightFist = right.map(Self.isFist) ?? false
+                return sample
             }
             let skeletons = hands.map(Self.makeSkeleton)
             let imageSize = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))

@@ -150,7 +150,7 @@ private struct StudioView: View {
                                     .accessibilityLabel(indicatorLabel(model.gestureIndicators[gesture.id] ?? .red))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(gesture.name)
-                                    Text(gesture.examples.isEmpty ? "Record an example to light up" : "\(gesture.action.rawValue) · \(gesture.examples.count) examples")
+                                    Text(gesture.examples.isEmpty ? "Record an example to light up" : "\(gesture.action.rawValue) · \(GestureMatcher.compatibleExampleCount(gesture)) usable examples")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -195,7 +195,7 @@ private struct StudioView: View {
                         HStack(spacing: 12) {
                             TextField("Gesture name", text: gestureBinding(index, \.name))
                                 .font(.title2.bold())
-                            Text("\(model.settings.gestures[index].examples.count) examples")
+                            Text("\(GestureMatcher.compatibleExampleCount(model.settings.gestures[index])) usable examples")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     } else {
@@ -440,12 +440,18 @@ private struct StudioView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         DisclosureGroup("Hand requirements") {
-            Toggle("Use both hands", isOn: twoHandBinding(index))
-            Toggle("Require left fist throughout", isOn: leftFistBinding(index))
+            Picker("Primary hand", selection: gestureBinding(index, \.primaryHand)) {
+                ForEach(GestureHand.allCases) { hand in Text(hand.rawValue).tag(hand) }
+            }
+            Toggle("Require other hand visible", isOn: twoHandBinding(index))
+            Toggle("Require other hand to be a fist", isOn: leftFistBinding(index))
+            Text("Only the primary hand is scored. The other hand can act as a trigger. If you change the primary hand, you may need new examples.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         if model.settings.gestures[index].examples.count > 0 {
             Button("Clear examples") {
                 model.settings.gestures[index].examples.removeAll()
+                model.settings.gestures[index].exampleHands.removeAll()
                 model.save()
             }
         }

@@ -430,12 +430,17 @@ extension AppSettings {
             return
         }
         settings.gestures[index].examples.append(example)
+        while settings.gestures[index].exampleHands.count < settings.gestures[index].examples.count - 1 {
+            settings.gestures[index].exampleHands.append(.right)
+        }
+        settings.gestures[index].exampleHands.append(settings.gestures[index].primaryHand)
         guard save() else {
             settings.gestures[index].examples.removeLast()
+            settings.gestures[index].exampleHands.removeLast()
             recordingResult = RecordingResult(gestureID: id, succeeded: false, message: "Could not save the example. Try again.")
             return
         }
-        let count = settings.gestures[index].examples.count
+        let count = GestureMatcher.compatibleExampleCount(settings.gestures[index])
         let message = count >= 5 ? "Saved example \(count) · ready to practice" : "Saved example \(count) · \(count)/5 needed"
         status = message
         recordingResult = RecordingResult(gestureID: id, succeeded: true, message: message)
@@ -466,9 +471,10 @@ extension AppSettings {
         if recording {
             guard let template = settings.gestures.first(where: { $0.id == trainingID }) else { return }
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
-            guard let features = sample.combinedFeatures(twoHands: twoHands),
-                  !template.requiresLeftFist || sample.leftFist else {
-                recordingInvalidReason = template.requiresLeftFist ? "Keep the left fist and right hand visible throughout." : "Keep both hands visible throughout."
+            guard let features = sample.features(for: template.primaryHand),
+                  (!twoHands || sample.otherHandVisible(primary: template.primaryHand)),
+                  (!template.requiresLeftFist || sample.otherHandFist(primary: template.primaryHand)) else {
+                recordingInvalidReason = template.requiresLeftFist ? "Keep the other hand in a fist throughout." : "Keep the required hands visible throughout."
                 return
             }
             recordingMissingFrames = 0
@@ -583,24 +589,26 @@ extension AppSettings {
         case .openApp:
             let name = gesture.argument.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { status = "Set an app name for \(gesture.name)"; return }
-            if let running = NSWorkspace.shared.runningApplications.first(where: {
-                $0.activationPolicy == .regular && $0.localizedName?.localizedCaseInsensitiveCompare(name) == .orderedSame
-            }) {
-                let activated = running.activate(options: [.activateAllWindows])
-                status = activated ? "Switched to \(name)" : "Could not activate \(name)"
-                DiagnosticLog.record(activated ? "app_activated" : "app_activation_failed", gesture: gesture)
-                return
-            }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = ["-a", name]
-            do {
-                try process.run()
-                status = "Opening \(name)"
-                DiagnosticLog.record("app_open_requested", gesture: gesture)
-            } catch {
-                status = "Could not open \(name): \(error.localizedDescription)"
-                DiagnosticLog.record("app_open_failed", gesture: gesture)
+            // Launch Services reuses an existing instance unless -n is supplied.
+            // NSRunningApplication.activate can return false for apps such as
+            // Discord after an in-place update, despite the app still running.
+            status = "Switching to \(name)"
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                process.arguments = ["-a", name]
+                let failure: String?
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    failure = process.terminationStatus == 0 ? nil : "open exited with status \(process.terminationStatus)"
+                } catch {
+                    failure = error.localizedDescription
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.status = failure == nil ? "Switched to \(name)" : "Could not open \(name): \(failure!)"
+                    DiagnosticLog.record(failure == nil ? "app_open_succeeded" : "app_open_failed", gesture: gesture)
+                }
             }
         case .shortcut:
             if sendShortcut(gesture.argument) { status = "Ran \(gesture.name)" }

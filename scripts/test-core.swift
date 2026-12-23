@@ -7,8 +7,8 @@ import Foundation
         precondition(sampled.count == 12 && sampled.first == [0, 0] && sampled.last == [1, 1])
 
         var template = GestureTemplate(name: "Next tab", action: .shortcut)
-        let right = [0.0, 0.0, 0.3, 0.4]
-        let left = [0.0, 0.0, 0.7, 0.4]
+        let right = Array(repeating: 0.0, count: 42) + [0.3, 0.4]
+        let left = Array(repeating: 0.0, count: 42) + [0.7, 0.4]
         let twoHands = Array(repeating: HandSample(features: right, leftFeatures: left, leftFist: true), count: 24)
         template.examples = Array(repeating: twoHands.map { $0.features + $0.leftFeatures! }, count: 5)
         template.requiresLeftFist = true
@@ -28,11 +28,41 @@ import Foundation
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template], app: "Herdr") == nil)
         precondition(GestureMatcher.indicators(twoHands, templates: [template], app: "Herdr", ignoreAppFilter: true)[template.id] == .green)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template], app: "Brave Browser") != nil)
+        var differentSecondary = twoHands
+        for index in differentSecondary.indices {
+            differentSecondary[index] = HandSample(features: right,
+                leftFeatures: Array(repeating: 0.8, count: 42) + [0.7, 0.4], leftFist: true)
+        }
+        precondition(GestureMatcher.bestMatch(differentSecondary, templates: [template], app: "Brave Browser") != nil)
         template.isASLTReference = true
         let restored = try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(template))
         precondition(restored.isASLTReference)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [restored], app: "Brave Browser") != nil)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [template, template], app: "Brave Browser") == nil)
+        var changedToOneHand = template
+        changedToOneHand.requiresTwoHands = false
+        changedToOneHand.requiresLeftFist = false
+        precondition(GestureMatcher.bestMatch(oneHand, templates: [changedToOneHand], app: "Brave Browser") != nil)
+        var leftPrimary = template
+        leftPrimary.primaryHand = .left
+        let leftOnly = Array(repeating: HandSample(features: left, leftFeatures: left, leftFist: false,
+                                                  rightVisible: false, rightFist: false), count: 24)
+        precondition(GestureMatcher.bestMatch(leftOnly, templates: [leftPrimary], app: "Brave Browser") == nil)
+        let leftWithTrigger = Array(repeating: HandSample(features: right, leftFeatures: left, leftFist: false,
+                                                         rightVisible: true, rightFist: true), count: 24)
+        precondition(GestureMatcher.bestMatch(leftWithTrigger, templates: [leftPrimary], app: "Brave Browser") != nil)
+        leftPrimary.requiresTwoHands = false
+        leftPrimary.requiresLeftFist = false
+        precondition(GestureMatcher.bestMatch(leftOnly, templates: [leftPrimary], app: "Brave Browser") != nil)
+        var recordedLeft = GestureTemplate(name: "Left pose", action: .shortcut)
+        recordedLeft.primaryHand = .left
+        recordedLeft.examples = Array(repeating: Array(repeating: left, count: 8), count: 5)
+        recordedLeft.exampleHands = Array(repeating: .left, count: 5)
+        precondition(GestureMatcher.bestMatch(leftOnly, templates: [recordedLeft], app: "Brave Browser") != nil)
+        let restoredLeft = try! JSONDecoder().decode(GestureTemplate.self, from: JSONEncoder().encode(recordedLeft))
+        precondition(restoredLeft.primaryHand == .left && restoredLeft.exampleHands == recordedLeft.exampleHands)
+        recordedLeft.exampleHands = [] // Untagged one-hand examples were recorded on the right.
+        precondition(GestureMatcher.bestMatch(leftOnly, templates: [recordedLeft], app: "Brave Browser") == nil)
         var solo = GestureTemplate(name: "Solo", action: .shortcut)
         precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .red)
         solo.examples = [oneHand.map(\.features)]
@@ -43,12 +73,12 @@ import Foundation
         solo.examples.append(oneHand.map(\.features))
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") != nil)
         precondition(GestureMatcher.indicators(oneHand, templates: [solo], app: "Brave Browser")[solo.id] == .green)
-        let nearHand = Array(repeating: HandSample(features: [0.21, 0.21, 0.3, 0.4], leftFeatures: nil, leftFist: false), count: 24)
+        let nearHand = Array(repeating: HandSample(features: Array(repeating: 0.21, count: 42) + [0.3, 0.4], leftFeatures: nil, leftFist: false), count: 24)
         precondition(GestureMatcher.bestMatch(nearHand, templates: [solo], app: "Brave Browser") == nil)
         precondition(GestureMatcher.indicators(nearHand, templates: [solo], app: "Brave Browser")[solo.id] == .yellow)
         precondition(GestureMatcher.indicators(twoHands, templates: [solo], app: "Brave Browser")[solo.id] == .green)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [solo], app: "Brave Browser") != nil)
-        let far = Array(repeating: [5.0, 5.0, 0.3, 0.4], count: 24)
+        let far = Array(repeating: Array(repeating: 5.0, count: 42) + [0.3, 0.4], count: 24)
         solo.examples = [oneHand.map(\.features), oneHand.map(\.features), far, far, far]
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
 
@@ -78,10 +108,14 @@ import Foundation
             precondition(!repeatGate.observe(oneHand[0]))
             precondition(!repeatGate.permits(solo, at: started.addingTimeInterval(10)))
         }
-        let released = HandSample(features: [1, 1, 0.3, 0.4], leftFeatures: nil, leftFist: false)
+        let released = HandSample(features: Array(repeating: 1.0, count: 42) + [0.3, 0.4], leftFeatures: nil, leftFist: false)
         for _ in 0..<5 { precondition(!repeatGate.observe(released)) }
         precondition(repeatGate.observe(released))
         precondition(repeatGate.permits(solo, at: started.addingTimeInterval(10)))
+        repeatGate.didTrigger(template, sample: twoHands[0], at: started)
+        for _ in 0..<5 { precondition(!repeatGate.observe(relaxedLeft[0])) }
+        precondition(repeatGate.observe(relaxedLeft[0]))
+        precondition(repeatGate.permits(template, at: started.addingTimeInterval(10)))
         motionTemplate.motion = .movement
         repeatGate.didTrigger(motionTemplate, sample: oneHand[0], at: started)
         precondition(!repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.2)))

@@ -10,14 +10,21 @@ struct HandSample: Codable {
     let features: [Double]
     let leftFeatures: [Double]?
     let leftFist: Bool
+    var rightVisible = true
+    var rightFist = false
 
-    func combinedFeatures(twoHands: Bool) -> [Double]? {
-        if twoHands {
-            guard let leftFeatures else { return nil }
-            return features + leftFeatures
-        }
-        return features
+    func features(for hand: GestureHand) -> [Double]? {
+        hand == .right ? (rightVisible ? features : nil) : leftFeatures
     }
+
+    func otherHandVisible(primary: GestureHand) -> Bool { primary == .right ? leftFeatures != nil : rightVisible }
+    func otherHandFist(primary: GestureHand) -> Bool { primary == .right ? leftFist : rightFist }
+}
+
+enum GestureHand: String, Codable, CaseIterable, Identifiable {
+    case right = "Right"
+    case left = "Left"
+    var id: String { rawValue }
 }
 
 struct GestureTemplate: Codable, Identifiable {
@@ -28,6 +35,8 @@ struct GestureTemplate: Codable, Identifiable {
     var appFilter: String = ""
     var requiresLeftFist: Bool = false
     var requiresTwoHands: Bool = false
+    var primaryHand: GestureHand = .right
+    var exampleHands: [GestureHand] = []
     var isASLTReference: Bool = false
     var motion: GestureMotion = .automatic
     var captureSeconds: Double = 2.0
@@ -38,7 +47,7 @@ struct GestureTemplate: Codable, Identifiable {
 
 extension GestureTemplate {
     private enum CodingKeys: String, CodingKey {
-        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, isASLTReference, motion, captureSeconds, threshold, speedFlexibility, examples
+        case id, name, action, argument, appFilter, requiresLeftFist, requiresTwoHands, primaryHand, exampleHands, isASLTReference, motion, captureSeconds, threshold, speedFlexibility, examples
     }
 
     init(from decoder: Decoder) throws {
@@ -50,6 +59,8 @@ extension GestureTemplate {
         appFilter = try values.decode(String.self, forKey: .appFilter)
         requiresLeftFist = try values.decode(Bool.self, forKey: .requiresLeftFist)
         requiresTwoHands = try values.decodeIfPresent(Bool.self, forKey: .requiresTwoHands) ?? requiresLeftFist
+        primaryHand = try values.decodeIfPresent(GestureHand.self, forKey: .primaryHand) ?? .right
+        exampleHands = try values.decodeIfPresent([GestureHand].self, forKey: .exampleHands) ?? []
         isASLTReference = try values.decodeIfPresent(Bool.self, forKey: .isASLTReference) ?? false
         motion = try values.decodeIfPresent(GestureMotion.self, forKey: .motion) ?? .automatic
         captureSeconds = try values.decodeIfPresent(Double.self, forKey: .captureSeconds) ?? 1.5
@@ -148,20 +159,29 @@ struct GestureActivationGate {
 struct GestureRepeatGate {
     private var heldStaticID: UUID?
     private var heldStaticPose: [Double]?
+    private var heldPrimaryHand: GestureHand = .right
+    private var heldRequiresOtherHand = false
+    private var heldRequiresOtherFist = false
     private var releaseFrames = 0
     private var lastMovementAt: [UUID: Date] = [:]
 
     mutating func reset() {
         heldStaticID = nil
         heldStaticPose = nil
+        heldRequiresOtherHand = false
+        heldRequiresOtherFist = false
         releaseFrames = 0
         lastMovementAt = [:]
     }
 
     mutating func observe(_ sample: HandSample?) -> Bool {
         guard let heldStaticPose else { return false }
-        let current = sample?.combinedFeatures(twoHands: heldStaticPose.count > (sample?.features.count ?? 0))
-        if let current, GestureMatcher.poseDistance(heldStaticPose, current) <= 0.35 {
+        let current = sample?.features(for: heldPrimaryHand)
+        let otherHandPresent = sample?.otherHandVisible(primary: heldPrimaryHand) ?? false
+        let otherHandFist = sample?.otherHandFist(primary: heldPrimaryHand) ?? false
+        if let current, GestureMatcher.poseDistance(heldStaticPose, current) <= 0.35,
+           (!heldRequiresOtherHand || otherHandPresent),
+           (!heldRequiresOtherFist || otherHandFist) {
             releaseFrames = 0
         } else {
             releaseFrames += 1
@@ -187,20 +207,39 @@ struct GestureRepeatGate {
             lastMovementAt[template.id] = time
         } else {
             heldStaticID = template.id
-            heldStaticPose = sample.combinedFeatures(twoHands: template.requiresTwoHands || template.requiresLeftFist)
+            heldPrimaryHand = template.primaryHand
+            heldStaticPose = sample.features(for: template.primaryHand)
+            heldRequiresOtherHand = template.requiresTwoHands || template.requiresLeftFist
+            heldRequiresOtherFist = template.requiresLeftFist
             releaseFrames = 0
         }
     }
 }
 
 enum GestureMatcher {
+    static func compatibleExampleCount(_ template: GestureTemplate) -> Int { usableExamples(template).count }
+
+    private static func usableExamples(_ template: GestureTemplate) -> [[[Double]]] {
+        template.examples.enumerated().compactMap { index, example in
+            guard let width = example.first?.count else { return nil }
+            if width == 88 {
+                return example.map { frame in
+                    guard frame.count == 88 else { return [] }
+                    return template.primaryHand == .right ? Array(frame.prefix(44)) : Array(frame.suffix(44))
+                }
+            }
+            let recordedHand = index < template.exampleHands.count ? template.exampleHands[index] : .right
+            return recordedHand == template.primaryHand ? example : nil
+        }
+    }
+
     static func isDynamic(_ template: GestureTemplate) -> Bool {
         switch template.motion {
         case .hold: return false
         case .movement: return true
         case .automatic:
-            guard !template.examples.isEmpty else { return false }
-            let distances = template.examples.map(motionMagnitude).sorted()
+            let distances = usableExamples(template).map(motionMagnitude).sorted()
+            guard !distances.isEmpty else { return false }
             return distances[distances.count / 2] >= 0.3
         }
     }
@@ -385,15 +424,21 @@ enum GestureMatcher {
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
             let dynamic = isDynamic(template)
             let history = Array(samples.suffix(dynamic ? 100 : 4))
-            let range = dynamic ? movementRange(history.map(\.features), preferLatest: true) : nil
+            let range = dynamic ? movementRange(history.map { $0.features(for: template.primaryHand) ?? [] }, preferLatest: true) : nil
             let window = dynamic ? (range.map { Array(history[$0]) } ?? []) : history
-            guard template.examples.count >= minimumExamples,
+            let examples = usableExamples(template)
+            guard examples.count >= minimumExamples,
                   window.count >= 4,
-                  (!twoHands || window.allSatisfy({ $0.leftFeatures != nil })),
-                  (!template.requiresLeftFist || window.allSatisfy(\.leftFist)),
+                  window.allSatisfy({ $0.features(for: template.primaryHand) != nil }),
+                  (!twoHands || window.allSatisfy({ $0.otherHandVisible(primary: template.primaryHand) })),
+                  (!template.requiresLeftFist || window.allSatisfy({ $0.otherHandFist(primary: template.primaryHand) })),
                   ignoreAppFilter || template.appFilter.isEmpty || template.appFilter.localizedCaseInsensitiveCompare(app) == .orderedSame else { return nil }
-            let sequence = window.compactMap { $0.combinedFeatures(twoHands: twoHands) }
-            let scores = template.examples.map { dynamic ? movementDistance(sequence, $0, flexibility: template.speedFlexibility) : staticDistance(sequence, $0) }.sorted()
+            let sequence = window.compactMap { $0.features(for: template.primaryHand) }
+            let scores = examples.map { example -> Double in
+                return dynamic
+                    ? movementDistance(sequence, example, flexibility: template.speedFlexibility)
+                    : staticDistance(sequence, example)
+            }.sorted()
             let score = scores[min(2, scores.count - 1)]
             return (template, score)
         }
