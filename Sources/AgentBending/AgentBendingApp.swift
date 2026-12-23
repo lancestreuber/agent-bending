@@ -10,6 +10,19 @@ import CoreFoundation
     static let shared = StudioWindow()
     private var controller: NSWindowController?
 
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationFocusChanged(_:)), name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationFocusChanged(_:)), name: NSApplication.didResignActiveNotification, object: nil)
+    }
+
+    @objc private func applicationFocusChanged(_ notification: Notification) { syncFocus() }
+
+    private func syncFocus() {
+        let window = controller?.window
+        AppRuntime.model.setStudioFocused(NSApplication.shared.isActive && window?.isVisible == true && window?.isMiniaturized == false)
+    }
+
     func show() {
         AppRuntime.model.studioDidOpen()
         if controller == nil {
@@ -36,6 +49,10 @@ import CoreFoundation
         controller?.window?.orderFrontRegardless()
     }
 
+    func close() {
+        controller?.close()
+    }
+
     func windowWillClose(_ notification: Notification) {
         AppRuntime.model.studioDidClose()
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -43,7 +60,11 @@ import CoreFoundation
 
     func windowDidBecomeKey(_ notification: Notification) {
         controller?.window?.level = .normal
+        syncFocus()
     }
+
+    func windowDidMiniaturize(_ notification: Notification) { syncFocus() }
+    func windowDidDeminiaturize(_ notification: Notification) { syncFocus() }
 }
 
 @main struct AgentBendingApp: App {
@@ -68,22 +89,25 @@ import CoreFoundation
                 DispatchQueue.main.async { AppRuntime.model.reloadSettings() }
             }, "dev.agentbending.reload" as CFString, nil, .deliverImmediately
         )
-        if CommandLine.arguments.contains("--start") {
+        if CommandLine.arguments.contains("--start") || AppRuntime.model.settings.trackingOnLaunch {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppRuntime.model.start() }
         }
     }
 
     var body: some Scene {
-        MenuBarExtra("Agent Bending", systemImage: model.tracking ? (model.armed ? "hand.raised.fill" : "hand.raised") : "hand.raised.slash") {
+        MenuBarExtra("Agent Bending", systemImage: model.tracking && !model.studioFocused ? (model.armed ? "hand.raised.fill" : "hand.raised") : "hand.raised.slash") {
             Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking() }
             Button(model.armed ? "Disarm gestures" : "Arm gestures") { model.toggleArmed() }
-                .disabled(!model.tracking || model.studioOpen)
+                .disabled(!model.tracking || model.studioFocused)
             Toggle("Practice mode", isOn: Binding(
                 get: { model.settings.practiceMode },
                 set: { model.setPracticeMode($0) }
             ))
             Divider()
-            Text(model.status)
+            Text(model.studioFocused ? "Gesture Studio active: actions paused" : model.status)
+            if model.studioOpen {
+                Button("Close Gesture Studio") { StudioWindow.shared.close() }
+            }
             StudioMenuButton()
             Divider()
             Button("Quit Agent Bending") {

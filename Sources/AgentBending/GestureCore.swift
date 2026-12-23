@@ -86,6 +86,33 @@ enum GestureIndicator {
     case green
 }
 
+struct GestureFocusGate {
+    private(set) var waiting = false
+    private var neutralFrames = 0
+
+    mutating func pause() {
+        waiting = false
+        neutralFrames = 0
+    }
+
+    mutating func resume() {
+        waiting = true
+        neutralFrames = 0
+    }
+
+    mutating func observe(handVisible: Bool, frames: Int, candidateVisible: Bool) -> Bool {
+        guard waiting else { return true }
+        if !handVisible {
+            pause()
+            return false
+        }
+        guard frames >= 4 else { return false }
+        neutralFrames = candidateVisible ? 0 : neutralFrames + 1
+        if neutralFrames >= 4 { pause() }
+        return false
+    }
+}
+
 struct GestureActivationGate {
     private var candidateID: UUID?
     private var candidateSince: Date?

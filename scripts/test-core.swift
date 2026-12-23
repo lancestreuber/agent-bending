@@ -97,6 +97,23 @@ import Foundation
         precondition(!activationGate.observe(motionTemplate, at: started))
         precondition(activationGate.observe(motionTemplate, at: started.addingTimeInterval(0.11)))
 
+        var focusGate = GestureFocusGate()
+        focusGate.resume()
+        for count in 1...8 {
+            precondition(!focusGate.observe(handVisible: true, frames: count, candidateVisible: true))
+        }
+        precondition(focusGate.waiting)
+        for _ in 0..<3 {
+            precondition(!focusGate.observe(handVisible: true, frames: 8, candidateVisible: false))
+        }
+        precondition(focusGate.waiting)
+        precondition(!focusGate.observe(handVisible: true, frames: 8, candidateVisible: false))
+        precondition(!focusGate.waiting)
+        precondition(focusGate.observe(handVisible: true, frames: 8, candidateVisible: true))
+        focusGate.resume()
+        precondition(!focusGate.observe(handVisible: false, frames: 0, candidateVisible: false))
+        precondition(!focusGate.waiting)
+
         var shortMotion = GestureTemplate(name: "Short swipe", action: .shortcut)
         shortMotion.motion = .movement
         func movingFrame(_ position: Double) -> [Double] {

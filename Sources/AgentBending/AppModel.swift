@@ -11,6 +11,7 @@ struct AppSettings: Codable {
     var wisprCancelShortcut = "escape"
     var practiceMode = true
     var autoArmOnStart = true
+    var trackingOnLaunch = false
 }
 
 struct RecordingResult {
@@ -21,7 +22,7 @@ struct RecordingResult {
 
 extension AppSettings {
     private enum CodingKeys: String, CodingKey {
-        case gestures, wisprToggleShortcut, wisprCancelShortcut, practiceMode, autoArmOnStart
+        case gestures, wisprToggleShortcut, wisprCancelShortcut, practiceMode, autoArmOnStart, trackingOnLaunch
     }
 
     init(from decoder: Decoder) throws {
@@ -31,6 +32,7 @@ extension AppSettings {
         wisprCancelShortcut = try values.decode(String.self, forKey: .wisprCancelShortcut)
         practiceMode = try values.decodeIfPresent(Bool.self, forKey: .practiceMode) ?? true
         autoArmOnStart = try values.decodeIfPresent(Bool.self, forKey: .autoArmOnStart) ?? true
+        trackingOnLaunch = try values.decodeIfPresent(Bool.self, forKey: .trackingOnLaunch) ?? false
     }
 }
 
@@ -39,6 +41,7 @@ extension AppSettings {
     @Published private(set) var tracking = false
     @Published private(set) var armed = false
     @Published private(set) var studioOpen = false
+    @Published private(set) var studioFocused = false
     @Published private(set) var handSeen = false
     @Published private(set) var status = "Stopped"
     @Published private(set) var trainingID: UUID?
@@ -70,6 +73,8 @@ extension AppSettings {
     private var trainingSession: UUID?
     private var repeatGate = GestureRepeatGate()
     private var activationGate = GestureActivationGate()
+    private var focusGate = GestureFocusGate()
+    private var resumeArmed = false
     private var wisprActive = false
     private var lastIndicatorAt = Date.distantPast
     private var dynamicGreenUntil: [UUID: Date] = [:]
@@ -78,6 +83,12 @@ extension AppSettings {
     private var indicatorExpiryTimer: Timer?
     private let settingsURL: URL
     private var codexOriginalRequest = ""
+
+    private var liveStatus: String {
+        if !tracking { return "Stopped" }
+        if settings.practiceMode { return "Practice mode: commands paused" }
+        return armed ? "Armed" : "Watching, disarmed"
+    }
 
     init() {
         let directory = FileManager.default.homeDirectoryForCurrentUser
@@ -100,7 +111,10 @@ extension AppSettings {
     func start() {
         guard !tracking else { return }
         tracking = true
-        armed = settings.autoArmOnStart && !studioOpen
+        settings.trackingOnLaunch = true
+        save()
+        resumeArmed = settings.autoArmOnStart
+        armed = resumeArmed && !studioFocused
         status = "Starting camera…"
         camera.start()
     }
@@ -115,7 +129,11 @@ extension AppSettings {
         trainingSession = nil
         camera.stop()
         tracking = false
+        settings.trackingOnLaunch = false
+        save()
         armed = false
+        resumeArmed = false
+        focusGate.pause()
         recording = false
         trainingID = nil
         trainingCountdown = 0
@@ -133,8 +151,9 @@ extension AppSettings {
     func toggleTracking() { tracking ? stop() : start() }
 
     func toggleArmed() {
-        guard tracking, !studioOpen else { return }
+        guard tracking, !studioFocused else { return }
         armed.toggle()
+        resumeArmed = armed
         recent.removeAll()
         repeatGate.reset()
         activationGate.reset()
@@ -143,35 +162,48 @@ extension AppSettings {
 
     func studioDidOpen() {
         studioOpen = true
-        armed = false
+        setStudioFocused(true)
+    }
+
+    func studioDidClose() {
+        studioOpen = false
+        setStudioFocused(false)
+    }
+
+    func setStudioFocused(_ focused: Bool) {
+        let practicing = studioOpen && focused
+        guard practicing != studioFocused else { return }
+        if practicing {
+            resumeArmed = armed
+            armed = false
+            focusGate.pause()
+        } else {
+            armed = tracking && resumeArmed
+            focusGate.resume()
+        }
+        studioFocused = practicing
         dynamicGreenUntil = [:]
         rawIndicators = [:]
         gestureIndicators = [:]
         recent.removeAll()
         activationGate.reset()
         repeatGate.reset()
-        status = "Studio practice: commands paused"
-    }
-
-    func studioDidClose() {
-        studioOpen = false
-        armed = tracking && settings.autoArmOnStart
-        recent.removeAll()
-        activationGate.reset()
-        repeatGate.reset()
-        status = tracking ? (armed ? "Armed" : "Watching, disarmed") : "Stopped"
+        status = practicing ? "Studio practice: commands paused" : tracking && armed && !settings.practiceMode ? "Release gesture to resume" : liveStatus
     }
 
     func setPracticeMode(_ enabled: Bool) {
         settings.practiceMode = enabled
         save()
-        status = studioOpen ? "Studio practice: commands paused" : enabled ? "Practice mode: commands paused" : "Live commands enabled"
+        status = studioFocused ? "Studio practice: commands paused" : enabled ? "Practice mode: commands paused" : "Live commands enabled"
     }
 
     func setAutoArm(_ enabled: Bool) {
         settings.autoArmOnStart = enabled
         save()
-        if studioOpen { status = "Studio practice: commands paused" }
+        if studioFocused {
+            resumeArmed = enabled
+            status = "Studio practice: commands paused"
+        }
     }
 
     @discardableResult func save() -> Bool {
@@ -400,10 +432,14 @@ extension AppSettings {
             activationGate.reset()
         }
         if status == "Starting camera…" || status == "Switching camera…" {
-            status = studioOpen ? "Studio practice: commands paused" : armed ? "Armed" : "Watching, disarmed"
+            status = studioFocused ? "Studio practice: commands paused" : liveStatus
         }
         handSeen = sample != nil
         guard let sample else {
+            if focusGate.waiting && !studioFocused {
+                _ = focusGate.observe(handVisible: false, frames: 0, candidateVisible: false)
+                status = liveStatus
+            }
             updateIndicators([:])
             recent.removeAll()
             activationGate.reset()
@@ -429,12 +465,24 @@ extension AppSettings {
         recent.append(sample)
         if recent.count > 60 { recent.removeFirst() }
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        if focusGate.waiting && !studioFocused {
+            let candidates = recent.count >= 4
+                ? GestureMatcher.indicators(recent, templates: settings.gestures, app: appName)
+                : [:]
+            let hasCandidate = candidates.values.contains { $0 == .yellow || $0 == .green }
+            _ = focusGate.observe(handVisible: true, frames: recent.count, candidateVisible: hasCandidate)
+            if !focusGate.waiting {
+                recent.removeAll()
+                status = liveStatus
+            }
+            return
+        }
         if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
-            let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, ignoreAppFilter: studioOpen)
+            let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, ignoreAppFilter: studioFocused)
             updateIndicators(current)
             lastIndicatorAt = Date()
         }
-        guard !studioOpen, recent.count >= 4 else { return }
+        guard !studioFocused, recent.count >= 4 else { return }
         let window = recent
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
         guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName) else {
@@ -483,7 +531,7 @@ extension AppSettings {
     }
 
     private func run(_ gesture: GestureTemplate) {
-        guard !studioOpen else { return }
+        guard !studioFocused else { return }
         if settings.practiceMode && gesture.action != .toggleArm {
             status = "Practice match: \(gesture.name)"
             return

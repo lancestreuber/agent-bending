@@ -33,9 +33,9 @@ Start tracking from the **Agent Bending** menu bar icon. The first start should 
 2. Click **Add**, give the gesture a name, and choose **Hold**, **Movement**, or **Auto** under **Gesture settings**. Hold is for a handshape; Movement is for a swipe or other motion. Auto judges the recordings.
 3. Click **Record example**. Wait for the 3–2–1 countdown, then perform the gesture while the recording bar is visible. The app confirms whether it saved the example.
 4. Record at least five examples. Eight to twelve, with small natural variations, is a useful starting set. Use the red, yellow, and green lights in the list to practice. The lights begin comparing after the first example; an action needs five.
-5. Below the camera, describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Close Studio, turn off Practice mode, and start tracking to try it. Tracking arms automatically by default. You can change that under **Tracking settings**.
+5. Below the camera, describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Turn off Practice mode, click into another app, and make a fresh gesture to try it. Tracking arms automatically by default. You can change that under **Tracking settings**.
 
-Studio never runs gesture actions while it is open. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Require two hands**; both hands must stay visible for the match.
+Studio pauses gesture actions while it is the active app. Click into another app to use gestures; returning to Studio pauses them again. After switching away, release the gesture you were practicing before making a new one. The menu bar **Practice mode** is a separate manual override. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Use both hands** under **Hand requirements**; both hands must stay visible for the match.
 
 ## Commands you can assign
 
