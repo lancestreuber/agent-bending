@@ -314,21 +314,32 @@ private struct StudioView: View {
                     Text("Codex needs one detail").font(.headline)
                     Text(proposal.question)
                 } else {
-                    Text(proposal.action == "script" ? "Custom workflow: \(proposal.summary)" : "Codex suggests: \(proposal.summary)").font(.headline)
-                    Text("\(proposal.resolvedAction?.rawValue ?? "Action")\(proposal.argument.isEmpty ? "" : ": \(proposal.argument)")")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Proposed workflow").font(.headline)
+                    Text(proposal.summary)
                     if proposal.action == "script" {
-                        Text("Script to review").font(.subheadline.bold())
-                        ScrollView {
-                            Text(proposal.script)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("How it works").font(.subheadline.bold())
+                        ForEach(proposal.steps.indices, id: \.self) { step in
+                            Text("\(step + 1). \(proposal.steps[step])")
                         }
-                        .frame(maxHeight: 220)
-                        Text("A custom script runs with your Mac user permissions. Review it before enabling it.")
+                        Text("What it uses").font(.subheadline.bold())
+                        Text(proposal.access)
+                        Text("What it changes").font(.subheadline.bold())
+                        Text(proposal.changes)
+                        DisclosureGroup("Technical details: show script") {
+                            ScrollView {
+                                Text(proposal.script)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 220)
+                        }
+                    } else {
+                        Text("\(proposal.resolvedAction?.rawValue ?? "Action")\(proposal.argument.isEmpty ? "" : ": \(proposal.argument)")")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Text("This workflow will run with your Mac user permissions after you assign it.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Button("Use this action") { model.applyCodexProposal(to: id) }
                         .buttonStyle(.borderedProminent)
                 }

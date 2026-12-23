@@ -5,6 +5,9 @@ struct CodexActionProposal: Codable {
     let argument: String
     let appFilter: String
     let summary: String
+    let steps: [String]
+    let access: String
+    let changes: String
     let script: String
     let question: String
 
@@ -38,6 +41,11 @@ struct CodexActionProposal: Codable {
         }
         if action == "script" && (script.isEmpty || script.utf8.count > 16_000 || script.contains("\0") || !script.hasPrefix("#!/bin/bash\n")) {
             throw PlannerError.invalid("Codex returned an invalid or overly long script.")
+        }
+        if action == "script" && (summary.isEmpty || summary.count > 200 || steps.isEmpty || steps.count > 5 ||
+                                  steps.contains(where: { $0.isEmpty || $0.count > 180 }) ||
+                                  access.isEmpty || access.count > 300 || changes.isEmpty || changes.count > 300) {
+            throw PlannerError.invalid("Codex did not explain what the workflow does, uses, and changes.")
         }
         let commands: [String: Set<String>] = [
             "browser": ["nextTab", "previousTab", "newTab", "back", "forward", "reload"],
@@ -91,15 +99,18 @@ enum CodexActionPlanner {
                 "argument": ["type": "string"],
                 "appFilter": ["type": "string"],
                 "summary": ["type": "string"],
+                "steps": ["type": "array", "items": ["type": "string"]],
+                "access": ["type": "string"],
+                "changes": ["type": "string"],
                 "script": ["type": "string"],
                 "question": ["type": "string"]
             ],
-            "required": ["action", "argument", "appFilter", "summary", "script", "question"]
+            "required": ["action", "argument", "appFilter", "summary", "steps", "access", "changes", "script", "question"]
         ]
         try JSONSerialization.data(withJSONObject: schema).write(to: schemaURL)
         let priorJSON = previous.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "none"
         let prompt = """
-        Help a Mac user set up one gesture action. Return only the requested JSON object. Keep summary short and plain.
+        Help a Mac user set up one gesture action. Return only the requested JSON object. Explain it for someone who does not read code.
         \(forceScript ? "Create a new Bash workflow script for this request. Do not select a built-in action. Ask one question if a needed detail is missing." : "Use a built-in action when it exactly fits; otherwise create a Bash workflow script.")
         Supported actions:
         - typeText: insert the exact requested text or emoji at the focused text cursor. argument is the exact text.
@@ -108,11 +119,12 @@ enum CodexActionPlanner {
         - browser: argument is nextTab, previousTab, newTab, back, forward, or reload.
         - herdr: argument is nextTab, previousTab, nextPane, previousPane, or workspaces.
         - wisprStart, wisprFinish, wisprCancel, toggleArm: argument is empty. Wispr start and finish use the app's hands-free URL routes, not simulated Fn+Space.
-        - script: for a custom local action that cannot be expressed above. Put a complete Bash script in script, starting with #!/bin/bash and set -euo pipefail. The app stores it locally and runs it only after the user reviews and enables it. Do not include credentials, hardcoded home paths, destructive file operations, or unexpected network calls. Do only what the request requires.
+        - script: a custom local workflow. Put a complete Bash script in script, starting with #!/bin/bash and set -euo pipefail. The app stores it locally and runs it only after the user approves it. Do not include credentials, hardcoded home paths, destructive file operations, or unexpected network calls. Do only what the request requires.
         - question: if a detail needed to make the action work is missing. Put one clear question in question. The user can reply and you will get another turn.
         For a custom Wispr Flow workflow, the installed Mac app accepts wispr-flow://start-hands-free and wispr-flow://stop-hands-free. Use /usr/bin/open -g with those URLs so the text field keeps focus.
+        For a script, summary is one plain sentence about the result. steps lists 1-4 specific actions in the order they happen. access names the apps, permissions, network services, or files it uses; say "Only local Mac apps" if nothing else is needed. changes names any files or settings created or changed; say "No files or settings changed" if none. These explanations must match the script exactly. Do not claim the script has been tested or that the action succeeded. Avoid shell jargon in these fields.
         Use appFilter only if the person explicitly asks for a specific app. Otherwise use an empty string.
-        Use empty strings for unused argument, script, and question fields. If the request cannot be implemented locally, return unsupported with a short explanation in summary. Do not invent an app shortcut or claim the action is configured. If feedback reports a failure, revise the previous proposal or ask for needed context.
+        Use empty strings for unused argument, access, changes, script, and question fields, and an empty array for unused steps. If the request cannot be implemented locally, return unsupported with a short explanation in summary. Do not invent an app shortcut or claim the action is configured. If feedback reports a failure, revise the previous proposal or ask for needed context.
         Request: \(description)
         Previous proposal: \(priorJSON)
         User feedback: \(feedback.isEmpty ? "none" : feedback)
