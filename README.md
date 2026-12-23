@@ -35,7 +35,7 @@ Start tracking from the **Agent Bending** menu bar icon. The first start should 
 4. Record at least five examples. Eight to twelve, with small natural variations, is a useful starting set. Use the red, yellow, and green lights in the list to practice. The lights begin comparing after the first example; an action needs five.
 5. Below the camera, describe what the gesture should do and choose **Set up with Codex**, or pick a command from the list. Review Codex's suggestion, then choose **Use this action**. Turn off Practice mode, click into another app, and make a fresh gesture to try it. Tracking arms automatically by default. You can change that under **Tracking settings**.
 
-Studio pauses gesture actions while it is the active app. Click into another app to use gestures; returning to Studio pauses them again. After switching away, release the gesture you were practicing before making a new one. The menu bar **Practice mode** is a separate manual override. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Use both hands** under **Hand requirements**; both hands must stay visible for the match.
+Studio pauses gesture actions while it is the active app. Click into another app to use gestures; returning to Studio pauses them again. A pose still held when you switch apps stays blocked until you release it; other gestures remain available. Studio's **Stop tracking** button stops the camera and gesture actions everywhere. The menu bar **Practice mode** is a separate manual override. A held gesture fires once until you release it. Movement examples trim quiet time before and after the motion, and the recording window can be adjusted per gesture. For a two-hand gesture, enable **Use both hands** under **Hand requirements**; both hands must stay visible for the match.
 
 ## Commands you can assign
 
@@ -59,6 +59,8 @@ If you use Karabiner's Hyper key, `python3 scripts/install-hotkey.py` adds **Hyp
 ## Your data and permissions
 
 Camera frames are processed on your Mac. The app saves gesture examples as hand landmarks in `~/Library/Application Support/AgentBending/settings.json`; it does not save camera video. Keep that file private if your gesture patterns are personal. Settings, recordings, and custom scripts stay outside this repository. Scripts are saved in `~/Library/Application Support/AgentBending/actions/`.
+
+For debugging, Agent Bending writes daily event logs to `~/Library/Logs/AgentBending/`. They show tracking, focus changes, recognized gestures, blocked repeats, and action attempts. They do not contain camera frames, dictated speech, text inserted by a gesture, or custom script contents.
 
 Agent Bending does not need a network connection for recognition or commands from the list. If you use **Set up with Codex**, your action description, feedback, and script test result are sent through your Codex CLI session. The app uses that existing login; it has no separate sign-in. Codex prepares a suggestion but does not run a script while planning. Camera access is needed for tracking; Accessibility access is needed to send simulated keys or text.
 

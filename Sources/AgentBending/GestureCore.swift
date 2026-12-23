@@ -87,30 +87,35 @@ enum GestureIndicator {
 }
 
 struct GestureFocusGate {
-    private(set) var waiting = false
-    private var neutralFrames = 0
+    private(set) var blocked: Set<UUID> = []
+    private var clearCounts: [UUID: Int] = [:]
 
     mutating func pause() {
-        waiting = false
-        neutralFrames = 0
+        blocked = []
+        clearCounts = [:]
     }
 
-    mutating func resume() {
-        waiting = true
-        neutralFrames = 0
+    mutating func resume(blocking visible: Set<UUID>) {
+        blocked = visible
+        clearCounts = [:]
     }
 
-    mutating func observe(handVisible: Bool, frames: Int, candidateVisible: Bool) -> Bool {
-        guard waiting else { return true }
-        if !handVisible {
-            pause()
-            return false
+    mutating func update(_ indicators: [UUID: GestureIndicator]) -> Set<UUID> {
+        var released: Set<UUID> = []
+        for id in blocked {
+            if indicators[id] == .green || indicators[id] == .yellow {
+                clearCounts[id] = 0
+            } else {
+                clearCounts[id, default: 0] += 1
+                if clearCounts[id, default: 0] >= 3 { released.insert(id) }
+            }
         }
-        guard frames >= 4 else { return false }
-        neutralFrames = candidateVisible ? 0 : neutralFrames + 1
-        if neutralFrames >= 4 { pause() }
-        return false
+        blocked.subtract(released)
+        for id in released { clearCounts.removeValue(forKey: id) }
+        return released
     }
+
+    func permits(_ gestureID: UUID) -> Bool { !blocked.contains(gestureID) }
 }
 
 struct GestureActivationGate {

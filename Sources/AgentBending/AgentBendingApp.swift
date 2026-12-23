@@ -74,7 +74,7 @@ import CoreFoundation
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), nil,
             { _, _, _, _, _ in
-                DispatchQueue.main.async { AppRuntime.model.toggleTracking() }
+                DispatchQueue.main.async { AppRuntime.model.toggleTracking(source: "hotkey") }
             }, "dev.agentbending.toggle" as CFString, nil, .deliverImmediately
         )
         CFNotificationCenterAddObserver(
@@ -90,13 +90,13 @@ import CoreFoundation
             }, "dev.agentbending.reload" as CFString, nil, .deliverImmediately
         )
         if CommandLine.arguments.contains("--start") || AppRuntime.model.settings.trackingOnLaunch {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppRuntime.model.start() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { AppRuntime.model.start(source: "launch") }
         }
     }
 
     var body: some Scene {
         MenuBarExtra("Agent Bending", systemImage: model.tracking && !model.studioFocused ? (model.armed ? "hand.raised.fill" : "hand.raised") : "hand.raised.slash") {
-            Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking() }
+            Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking(source: "menu") }
             Button(model.armed ? "Disarm gestures" : "Arm gestures") { model.toggleArmed() }
                 .disabled(!model.tracking || model.studioFocused)
             Toggle("Practice mode", isOn: Binding(
@@ -111,7 +111,7 @@ import CoreFoundation
             StudioMenuButton()
             Divider()
             Button("Quit Agent Bending") {
-                model.stop()
+                model.stop(source: "quit")
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -178,9 +178,13 @@ private struct StudioView: View {
                     }.disabled(selection == nil)
                 }
                 Spacer()
-                Button(model.tracking ? "Stop camera" : "Start camera") { model.toggleTracking() }
+                if !model.tracking {
+                    Text("Tracking is off. Gestures will not run in other apps.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button(model.tracking ? "Stop tracking" : "Start tracking") { model.toggleTracking(source: "studio") }
                     .buttonStyle(.borderedProminent)
-                .accessibilityLabel(model.tracking ? "Stop camera" : "Start camera")
+                    .help("Tracking uses the camera and runs gesture actions outside Studio.")
             }
             .frame(width: 230)
             .padding()

@@ -98,21 +98,19 @@ import Foundation
         precondition(activationGate.observe(motionTemplate, at: started.addingTimeInterval(0.11)))
 
         var focusGate = GestureFocusGate()
-        focusGate.resume()
-        for count in 1...8 {
-            precondition(!focusGate.observe(handVisible: true, frames: count, candidateVisible: true))
-        }
-        precondition(focusGate.waiting)
-        for _ in 0..<3 {
-            precondition(!focusGate.observe(handVisible: true, frames: 8, candidateVisible: false))
-        }
-        precondition(focusGate.waiting)
-        precondition(!focusGate.observe(handVisible: true, frames: 8, candidateVisible: false))
-        precondition(!focusGate.waiting)
-        precondition(focusGate.observe(handVisible: true, frames: 8, candidateVisible: true))
-        focusGate.resume()
-        precondition(!focusGate.observe(handVisible: false, frames: 0, candidateVisible: false))
-        precondition(!focusGate.waiting)
+        focusGate.resume(blocking: [solo.id])
+        precondition(!focusGate.permits(solo.id))
+        precondition(focusGate.permits(template.id))
+        precondition(focusGate.update([solo.id: .green]).isEmpty)
+        precondition(focusGate.update([solo.id: .yellow]).isEmpty)
+        precondition(!focusGate.permits(solo.id))
+        precondition(focusGate.update([solo.id: .red]).isEmpty)
+        precondition(focusGate.update([solo.id: .red]).isEmpty)
+        precondition(focusGate.update([solo.id: .red]) == [solo.id])
+        precondition(focusGate.permits(solo.id))
+        focusGate.resume(blocking: [solo.id])
+        focusGate.pause()
+        precondition(focusGate.permits(solo.id))
 
         var shortMotion = GestureTemplate(name: "Short swipe", action: .shortcut)
         shortMotion.motion = .movement

@@ -80,6 +80,8 @@ extension AppSettings {
     private var dynamicGreenUntil: [UUID: Date] = [:]
     private var rawIndicators: [UUID: GestureIndicator] = [:]
     private var lastRawIndicatorAt = Date.distantPast
+    private var lastLoggedRecognition: [UUID: Date] = [:]
+    private var lastLoggedSuppression: [String: Date] = [:]
     private var indicatorExpiryTimer: Timer?
     private let settingsURL: URL
     private var codexOriginalRequest = ""
@@ -104,11 +106,15 @@ extension AppSettings {
             if self.cameraImageSize != imageSize { self.cameraImageSize = imageSize }
             self.receive(sample)
         }
-        camera.onError = { [weak self] error in self?.status = error }
+        camera.onError = { [weak self] error in
+            self?.status = error
+            DiagnosticLog.record("camera_error")
+        }
         save()
+        DiagnosticLog.record("app_started", state: settings.trackingOnLaunch ? "tracking_restore_on" : "tracking_restore_off")
     }
 
-    func start() {
+    func start(source: String = "app") {
         guard !tracking else { return }
         tracking = true
         settings.trackingOnLaunch = true
@@ -116,10 +122,11 @@ extension AppSettings {
         resumeArmed = settings.autoArmOnStart
         armed = resumeArmed && !studioFocused
         status = "Starting camera…"
+        DiagnosticLog.record("tracking_started", state: source)
         camera.start()
     }
 
-    func stop() {
+    func stop(source: String = "app") {
         indicatorExpiryTimer?.invalidate()
         indicatorExpiryTimer = nil
         dynamicGreenUntil = [:]
@@ -146,9 +153,10 @@ extension AppSettings {
         skeletons = []
         gestureIndicators = [:]
         status = "Stopped"
+        DiagnosticLog.record("tracking_stopped", state: source)
     }
 
-    func toggleTracking() { tracking ? stop() : start() }
+    func toggleTracking(source: String = "app") { tracking ? stop(source: source) : start(source: source) }
 
     func toggleArmed() {
         guard tracking, !studioFocused else { return }
@@ -158,6 +166,7 @@ extension AppSettings {
         repeatGate.reset()
         activationGate.reset()
         status = armed ? "Armed" : "Watching, disarmed"
+        DiagnosticLog.record(armed ? "gestures_armed" : "gestures_disarmed")
     }
 
     func studioDidOpen() {
@@ -179,7 +188,13 @@ extension AppSettings {
             focusGate.pause()
         } else {
             armed = tracking && resumeArmed
-            focusGate.resume()
+            let visible = Set(rawIndicators.filter { $0.value == .green || $0.value == .yellow }.map(\.key))
+            focusGate.resume(blocking: visible)
+            for id in visible {
+                if let gesture = settings.gestures.first(where: { $0.id == id }) {
+                    DiagnosticLog.record("focus_gesture_blocked", gesture: gesture)
+                }
+            }
         }
         studioFocused = practicing
         dynamicGreenUntil = [:]
@@ -188,13 +203,15 @@ extension AppSettings {
         recent.removeAll()
         activationGate.reset()
         repeatGate.reset()
-        status = practicing ? "Studio practice: commands paused" : tracking && armed && !settings.practiceMode ? "Release gesture to resume" : liveStatus
+        status = practicing ? "Studio practice: commands paused" : liveStatus
+        DiagnosticLog.record(practicing ? "studio_focused" : "studio_unfocused", state: armed ? "armed" : "disarmed")
     }
 
     func setPracticeMode(_ enabled: Bool) {
         settings.practiceMode = enabled
         save()
         status = studioFocused ? "Studio practice: commands paused" : enabled ? "Practice mode: commands paused" : "Live commands enabled"
+        DiagnosticLog.record(enabled ? "practice_enabled" : "practice_disabled")
     }
 
     func setAutoArm(_ enabled: Bool) {
@@ -430,16 +447,14 @@ extension AppSettings {
         if repeatGate.observe(sample) {
             recent.removeAll()
             activationGate.reset()
+            DiagnosticLog.record("held_gesture_released")
         }
         if status == "Starting camera…" || status == "Switching camera…" {
             status = studioFocused ? "Studio practice: commands paused" : liveStatus
         }
         handSeen = sample != nil
         guard let sample else {
-            if focusGate.waiting && !studioFocused {
-                _ = focusGate.observe(handVisible: false, frames: 0, candidateVisible: false)
-                status = liveStatus
-            }
+            focusGate.pause()
             updateIndicators([:])
             recent.removeAll()
             activationGate.reset()
@@ -465,18 +480,6 @@ extension AppSettings {
         recent.append(sample)
         if recent.count > 60 { recent.removeFirst() }
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
-        if focusGate.waiting && !studioFocused {
-            let candidates = recent.count >= 4
-                ? GestureMatcher.indicators(recent, templates: settings.gestures, app: appName)
-                : [:]
-            let hasCandidate = candidates.values.contains { $0 == .yellow || $0 == .green }
-            _ = focusGate.observe(handVisible: true, frames: recent.count, candidateVisible: hasCandidate)
-            if !focusGate.waiting {
-                recent.removeAll()
-                status = liveStatus
-            }
-            return
-        }
         if Date().timeIntervalSince(lastIndicatorAt) >= 0.1 {
             let current = GestureMatcher.indicators(recent, templates: settings.gestures, app: appName, ignoreAppFilter: studioFocused)
             updateIndicators(current)
@@ -489,8 +492,14 @@ extension AppSettings {
             activationGate.reset()
             return
         }
+        guard focusGate.permits(gesture.id) else {
+            activationGate.reset()
+            logSuppression("focus_blocked", gesture: gesture)
+            return
+        }
         guard repeatGate.permits(gesture, at: Date()) else {
             activationGate.reset()
+            logSuppression("repeat_blocked", gesture: gesture)
             return
         }
         guard activationGate.observe(gesture, at: Date()) else { return }
@@ -501,6 +510,21 @@ extension AppSettings {
 
     private func updateIndicators(_ current: [UUID: GestureIndicator]) {
         let now = Date()
+        if !studioFocused && recent.count >= 4 {
+            for id in focusGate.update(current) {
+                if let gesture = settings.gestures.first(where: { $0.id == id }) {
+                    DiagnosticLog.record("focus_gesture_released", gesture: gesture)
+                }
+            }
+        }
+        for gesture in settings.gestures where current[gesture.id] == .green && rawIndicators[gesture.id] != .green {
+            let last = lastLoggedRecognition[gesture.id] ?? .distantPast
+            if now.timeIntervalSince(last) >= 2 {
+                DiagnosticLog.record("recognized_green", gesture: gesture,
+                                     state: studioFocused ? "studio" : armed ? "armed" : "disarmed")
+                lastLoggedRecognition[gesture.id] = now
+            }
+        }
         rawIndicators = current
         lastRawIndicatorAt = now
         for gesture in settings.gestures where current[gesture.id] == .green && GestureMatcher.isDynamic(gesture) {
@@ -524,6 +548,14 @@ extension AppSettings {
         }
     }
 
+    private func logSuppression(_ reason: String, gesture: GestureTemplate) {
+        let key = "\(reason):\(gesture.id.uuidString)"
+        let now = Date()
+        guard now.timeIntervalSince(lastLoggedSuppression[key] ?? .distantPast) >= 3 else { return }
+        lastLoggedSuppression[key] = now
+        DiagnosticLog.record(reason, gesture: gesture)
+    }
+
     private func renderIndicators() {
         var display = rawIndicators
         for id in dynamicGreenUntil.keys { display[id] = .green }
@@ -534,8 +566,10 @@ extension AppSettings {
         guard !studioFocused else { return }
         if settings.practiceMode && gesture.action != .toggleArm {
             status = "Practice match: \(gesture.name)"
+            DiagnosticLog.record("practice_match", gesture: gesture)
             return
         }
+        DiagnosticLog.record("action_triggered", gesture: gesture)
         switch gesture.action {
         case .toggleArm: toggleArmed()
         case .wisprStart:
@@ -553,14 +587,22 @@ extension AppSettings {
             if let running = NSWorkspace.shared.runningApplications.first(where: {
                 $0.activationPolicy == .regular && $0.localizedName?.localizedCaseInsensitiveCompare(name) == .orderedSame
             }) {
-                status = running.activate(options: [.activateAllWindows]) ? "Switched to \(name)" : "Could not activate \(name)"
+                let activated = running.activate(options: [.activateAllWindows])
+                status = activated ? "Switched to \(name)" : "Could not activate \(name)"
+                DiagnosticLog.record(activated ? "app_activated" : "app_activation_failed", gesture: gesture)
                 return
             }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             process.arguments = ["-a", name]
-            do { try process.run(); status = "Opening \(name)" }
-            catch { status = "Could not open \(name): \(error.localizedDescription)" }
+            do {
+                try process.run()
+                status = "Opening \(name)"
+                DiagnosticLog.record("app_open_requested", gesture: gesture)
+            } catch {
+                status = "Could not open \(name): \(error.localizedDescription)"
+                DiagnosticLog.record("app_open_failed", gesture: gesture)
+            }
         case .shortcut:
             if sendShortcut(gesture.argument) { status = "Ran \(gesture.name)" }
         case .typeText:
