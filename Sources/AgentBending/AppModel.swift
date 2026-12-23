@@ -79,8 +79,7 @@ extension AppSettings {
     private var recordingInvalidReason: String?
     private var trainingSession: UUID?
     private var repeatGate = GestureRepeatGate()
-    private var pendingMatchID: UUID?
-    private var pendingMatchCount = 0
+    private var activationGate = GestureActivationGate()
     private var wisprActive = false
     private var lastIndicatorAt = Date.distantPast
     private var dynamicGreenUntil: [UUID: Date] = [:]
@@ -133,8 +132,7 @@ extension AppSettings {
         recordingResult = nil
         recent.removeAll()
         repeatGate.reset()
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        activationGate.reset()
         handSeen = false
         skeletons = []
         gestureIndicators = [:]
@@ -148,8 +146,7 @@ extension AppSettings {
         armed.toggle()
         recent.removeAll()
         repeatGate.reset()
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        activationGate.reset()
         status = armed ? "Armed" : "Watching, disarmed"
     }
 
@@ -160,8 +157,7 @@ extension AppSettings {
         rawIndicators = [:]
         gestureIndicators = [:]
         recent.removeAll()
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        activationGate.reset()
         repeatGate.reset()
         status = "Studio practice: commands paused"
     }
@@ -170,8 +166,7 @@ extension AppSettings {
         studioOpen = false
         armed = tracking && settings.autoArmOnStart
         recent.removeAll()
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        activationGate.reset()
         repeatGate.reset()
         status = tracking ? (armed ? "Armed" : "Watching, disarmed") : "Stopped"
     }
@@ -220,7 +215,7 @@ extension AppSettings {
         rawIndicators = [:]
         recent.removeAll()
         repeatGate.reset()
-        pendingMatchID = nil
+        activationGate.reset()
         status = "Gesture bindings reloaded"
     }
 
@@ -262,8 +257,7 @@ extension AppSettings {
         rawIndicators = [:]
         recent.removeAll()
         repeatGate.reset()
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        activationGate.reset()
         trainingID = id
         let template = settings.gestures.first(where: { $0.id == id })!
         let maximum = min(4.0, max(0.75, template.captureSeconds))
@@ -320,8 +314,7 @@ extension AppSettings {
         trainingSession = nil
         recordingProgress = 1
         recent.removeAll()
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        activationGate.reset()
         guard recordingInvalidReason == nil,
               let index = settings.gestures.firstIndex(where: { $0.id == id }),
               recordingFrames.count >= (GestureMatcher.isDynamic(settings.gestures[index]) ? 8 : 4) else {
@@ -352,8 +345,7 @@ extension AppSettings {
         guard tracking else { return }
         if repeatGate.observe(sample) {
             recent.removeAll()
-            pendingMatchID = nil
-            pendingMatchCount = 0
+            activationGate.reset()
         }
         if status == "Starting camera…" || status == "Switching camera…" {
             status = studioOpen ? "Studio practice: commands paused" : armed ? "Armed" : "Watching, disarmed"
@@ -362,8 +354,7 @@ extension AppSettings {
         guard let sample else {
             updateIndicators([:])
             recent.removeAll()
-            pendingMatchID = nil
-            pendingMatchCount = 0
+            activationGate.reset()
             if recording {
                 recordingMissingFrames += 1
                 if recordingMissingFrames >= 3 { recordingInvalidReason = "Hand tracking was lost. Try again." }
@@ -398,20 +389,14 @@ extension AppSettings {
         let window = recent
         let eligible = settings.gestures.filter { armed || $0.action == .toggleArm }
         guard let gesture = GestureMatcher.bestMatch(window, templates: eligible, app: appName, aslTMatch: looksLikeT) else {
-            pendingMatchID = nil
-            pendingMatchCount = 0
+            activationGate.reset()
             return
         }
         guard repeatGate.permits(gesture, at: Date()) else {
-            pendingMatchID = nil
-            pendingMatchCount = 0
+            activationGate.reset()
             return
         }
-        pendingMatchCount = pendingMatchID == gesture.id ? pendingMatchCount + 1 : 1
-        pendingMatchID = gesture.id
-        guard pendingMatchCount >= 3 else { return }
-        pendingMatchID = nil
-        pendingMatchCount = 0
+        guard activationGate.observe(gesture, at: Date()) else { return }
         repeatGate.didTrigger(gesture, sample: sample, at: Date())
         recent.removeAll()
         run(gesture)

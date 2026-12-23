@@ -87,6 +87,16 @@ import Foundation
         precondition(!repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.2)))
         precondition(repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.5)))
 
+        var activationGate = GestureActivationGate()
+        precondition(!activationGate.observe(solo, at: started))
+        precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.10)))
+        activationGate.reset() // The hand passed through this shape while opening.
+        precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.15)))
+        precondition(!activationGate.observe(solo, at: started.addingTimeInterval(0.39)))
+        precondition(activationGate.observe(solo, at: started.addingTimeInterval(0.51)))
+        precondition(!activationGate.observe(motionTemplate, at: started))
+        precondition(activationGate.observe(motionTemplate, at: started.addingTimeInterval(0.11)))
+
         var shortMotion = GestureTemplate(name: "Short swipe", action: .shortcut)
         shortMotion.motion = .movement
         func movingFrame(_ position: Double) -> [Double] {

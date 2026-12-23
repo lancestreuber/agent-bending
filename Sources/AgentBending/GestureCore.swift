@@ -84,6 +84,28 @@ enum GestureIndicator {
     case green
 }
 
+struct GestureActivationGate {
+    private var candidateID: UUID?
+    private var candidateSince: Date?
+
+    mutating func reset() {
+        candidateID = nil
+        candidateSince = nil
+    }
+
+    mutating func observe(_ template: GestureTemplate, at time: Date) -> Bool {
+        if candidateID != template.id {
+            candidateID = template.id
+            candidateSince = time
+            return false
+        }
+        let required = GestureMatcher.isDynamic(template) ? 0.10 : 0.35
+        guard let candidateSince, time.timeIntervalSince(candidateSince) >= required else { return false }
+        reset()
+        return true
+    }
+}
+
 struct GestureRepeatGate {
     private var heldStaticID: UUID?
     private var heldStaticPose: [Double]?
