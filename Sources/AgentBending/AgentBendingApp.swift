@@ -133,6 +133,12 @@ private struct StudioView: View {
     @State private var chatImages: [UUID: URL] = [:]
     @State private var gestureSearch = ""
     private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
+    private var displayedSkeletons: [HandSkeleton] {
+        guard let selectedIndex else { return model.skeletons }
+        let gesture = model.settings.gestures[selectedIndex]
+        guard !gesture.requiresTwoHands && !gesture.requiresLeftFist else { return model.skeletons }
+        return model.skeletons.filter { $0.handedness == gesture.primaryHand.rawValue }
+    }
     private var visibleGestures: [GestureTemplate] {
         let query = gestureSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return model.settings.gestures }
@@ -218,7 +224,7 @@ private struct StudioView: View {
                     Color.black
                     if model.tracking {
                         CameraPreview(session: model.previewSession)
-                        SkeletonOverlay(skeletons: model.skeletons, imageSize: model.cameraImageSize)
+                        SkeletonOverlay(skeletons: displayedSkeletons, imageSize: model.cameraImageSize)
                     } else {
                         Text("Start the camera to see your hands here.")
                             .foregroundStyle(.white.opacity(0.8))
@@ -240,7 +246,12 @@ private struct StudioView: View {
                     }
                 }
                 HStack {
-                    Text("FaceTime camera · \(model.skeletons.count) hands visible")
+                    if let index = selectedIndex,
+                       !model.settings.gestures[index].requiresTwoHands && !model.settings.gestures[index].requiresLeftFist {
+                        Text("FaceTime camera · \(model.settings.gestures[index].primaryHand.rawValue) hand \(displayedSkeletons.isEmpty ? "not visible" : "tracked")")
+                    } else {
+                        Text("FaceTime camera · \(model.skeletons.count) hands visible")
+                    }
                     Spacer()
                     if let index = selectedIndex {
                         Button {

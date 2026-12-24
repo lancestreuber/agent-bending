@@ -2,6 +2,16 @@ import Foundation
 
 @main struct GestureCoreChecks {
     static func main() {
+        var identity = HandIdentityTracker()
+        precondition(identity.assign([HandDetection(wrist: CGPoint(x: 0.2, y: 0.5), reportedHand: .right)])[.right] == 0)
+        let swappedLabels = identity.assign([
+            HandDetection(wrist: CGPoint(x: 0.8, y: 0.5), reportedHand: .right),
+            HandDetection(wrist: CGPoint(x: 0.21, y: 0.5), reportedHand: .left)
+        ])
+        precondition(swappedLabels[.right] == 1 && swappedLabels[.left] == 0)
+        let leftAlone = identity.assign([HandDetection(wrist: CGPoint(x: 0.79, y: 0.5), reportedHand: .left)])
+        precondition(leftAlone[.right] == nil && leftAlone[.left] == 0)
+
         let frames = [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]
         let sampled = GestureMatcher.resample(frames)
         precondition(sampled.count == 12 && sampled.first == [0, 0] && sampled.last == [1, 1])
@@ -78,6 +88,10 @@ import Foundation
         precondition(GestureMatcher.indicators(nearHand, templates: [solo], app: "Brave Browser")[solo.id] == .yellow)
         precondition(GestureMatcher.indicators(twoHands, templates: [solo], app: "Brave Browser")[solo.id] == .green)
         precondition(GestureMatcher.bestMatch(twoHands, templates: [solo], app: "Brave Browser") != nil)
+        let distractingHand = oneHand.enumerated().map { index, sample in
+            HandSample(features: sample.features, leftFeatures: Array(repeating: Double(index) * 0.1, count: 42) + [0.7, 0.4], leftFist: index.isMultiple(of: 2))
+        }
+        precondition(GestureMatcher.bestMatch(distractingHand, templates: [solo], app: "Brave Browser")?.id == solo.id)
         let far = Array(repeating: Array(repeating: 5.0, count: 42) + [0.3, 0.4], count: 24)
         solo.examples = [oneHand.map(\.features), oneHand.map(\.features), far, far, far]
         precondition(GestureMatcher.bestMatch(oneHand, templates: [solo], app: "Brave Browser") == nil)
@@ -171,6 +185,12 @@ import Foundation
         let quickSamples = quickFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
         precondition(GestureMatcher.movementRange(quickFrames, preferLatest: true) != nil)
         precondition(GestureMatcher.bestMatch(quickSamples, templates: [shortMotion], app: "Brave Browser") != nil)
+        let distractedMotion = quickSamples.enumerated().map { index, sample in
+            HandSample(features: sample.features,
+                       leftFeatures: Array(repeating: Double(index) * 0.2, count: 42) + [0.7, 0.4],
+                       leftFist: index.isMultiple(of: 2))
+        }
+        precondition(GestureMatcher.bestMatch(distractedMotion, templates: [shortMotion], app: "Brave Browser")?.id == shortMotion.id)
         var overlappingPose = GestureTemplate(name: "Terminal pose", action: .shortcut)
         overlappingPose.motion = .hold
         overlappingPose.examples = Array(repeating: Array(repeating: movingFrame(0.275), count: 12), count: 5)

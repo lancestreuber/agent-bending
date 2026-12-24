@@ -499,16 +499,25 @@ extension AppSettings {
             activationGate.reset()
             if recording {
                 recordingMissingFrames += 1
-                if recordingMissingFrames >= 3 { recordingInvalidReason = "Hand tracking was lost. Try again." }
+                let twoHands = settings.gestures.first(where: { $0.id == trainingID }).map { $0.requiresTwoHands || $0.requiresLeftFist } ?? false
+                if recordingMissingFrames >= (twoHands ? 3 : 6) {
+                    recordingInvalidReason = twoHands ? "Keep both hands visible while recording." : "Keep the selected hand visible while recording."
+                }
             }
             return
         }
         if recording {
             guard let template = settings.gestures.first(where: { $0.id == trainingID }) else { return }
             let twoHands = template.requiresTwoHands || template.requiresLeftFist
-            guard let features = sample.features(for: template.primaryHand),
-                  (!twoHands || sample.otherHandVisible(primary: template.primaryHand)),
-                  (!template.requiresLeftFist || sample.otherHandFist(primary: template.primaryHand)) else {
+            guard let features = sample.features(for: template.primaryHand) else {
+                recordingMissingFrames += 1
+                if twoHands || recordingMissingFrames >= 6 {
+                    recordingInvalidReason = "Keep the \(template.primaryHand.rawValue.lowercased()) hand visible while recording."
+                }
+                return
+            }
+            guard !twoHands || (sample.otherHandVisible(primary: template.primaryHand) &&
+                                (!template.requiresLeftFist || sample.otherHandFist(primary: template.primaryHand))) else {
                 recordingInvalidReason = template.requiresLeftFist ? "Keep the other hand in a fist throughout." : "Keep the required hands visible throughout."
                 return
             }

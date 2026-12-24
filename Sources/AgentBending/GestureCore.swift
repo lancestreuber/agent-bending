@@ -21,6 +21,66 @@ struct HandSample: Codable {
     func otherHandFist(primary: GestureHand) -> Bool { primary == .right ? leftFist : rightFist }
 }
 
+struct HandDetection {
+    let wrist: CGPoint
+    let reportedHand: GestureHand?
+}
+
+struct HandIdentityTracker {
+    private var previous: [GestureHand: CGPoint] = [:]
+    private var missingFrames: [GestureHand: Int] = [:]
+
+    mutating func reset() {
+        previous = [:]
+        missingFrames = [:]
+    }
+
+    mutating func assign(_ detections: [HandDetection]) -> [GestureHand: Int] {
+        let candidates = Array(detections.prefix(2))
+        var result: [GestureHand: Int] = [:]
+        if candidates.count == 2 {
+            let firstRight = cost(candidates[0], for: .right) + cost(candidates[1], for: .left)
+            let secondRight = cost(candidates[1], for: .right) + cost(candidates[0], for: .left)
+            result = firstRight <= secondRight ? [.right: 0, .left: 1] : [.right: 1, .left: 0]
+        } else if let detection = candidates.first {
+            let reported = detection.reportedHand
+            let nearest = GestureHand.allCases.min {
+                distance(detection.wrist, previous[$0]) < distance(detection.wrist, previous[$1])
+            }
+            let reportedDistance = reported.map { distance(detection.wrist, previous[$0]) } ?? .infinity
+            if let nearest, distance(detection.wrist, previous[nearest]) < 0.18,
+               (reported == nil || reported == nearest ||
+                distance(detection.wrist, previous[nearest]) + 0.05 < reportedDistance) {
+                result[nearest] = 0
+            } else if let reported {
+                result[reported] = 0
+            }
+        }
+        for hand in GestureHand.allCases {
+            if let index = result[hand] {
+                previous[hand] = candidates[index].wrist
+                missingFrames[hand] = 0
+            } else {
+                missingFrames[hand, default: 0] += 1
+                if missingFrames[hand, default: 0] > 6 { previous[hand] = nil }
+            }
+        }
+        return result
+    }
+
+    private func cost(_ detection: HandDetection, for hand: GestureHand) -> Double {
+        let labelCost = detection.reportedHand == nil || detection.reportedHand == hand ? 0.0 : 0.18
+        let positionCost = previous[hand].map { distance(detection.wrist, $0) * 2 } ?? 0
+        let tieBreak = (hand == .right ? 1.0 : -1.0) * Double(detection.wrist.x) * 0.001
+        return labelCost + positionCost + tieBreak
+    }
+
+    private func distance(_ point: CGPoint, _ previous: CGPoint?) -> Double {
+        guard let previous else { return .infinity }
+        return Double(hypot(point.x - previous.x, point.y - previous.y))
+    }
+}
+
 enum GestureHand: String, Codable, CaseIterable, Identifiable {
     case right = "Right"
     case left = "Left"

@@ -11,6 +11,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let captureQueue = DispatchQueue(label: "agentbending.capture")
     private var lastFrame = 0.0
     private var active = false
+    private var identityTracker = HandIdentityTracker()
 
     func start() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -28,6 +29,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         captureQueue.async { [weak self] in
             guard let self else { return }
             self.active = false
+            self.identityTracker.reset()
             if self.session.isRunning { self.session.stopRunning() }
         }
     }
@@ -36,6 +38,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         captureQueue.async { [weak self] in
             guard let self else { return }
             if self.session.isRunning { return }
+            self.identityTracker.reset()
             self.session.beginConfiguration()
             self.session.inputs.forEach { self.session.removeInput($0) }
             self.session.outputs.forEach { self.session.removeOutput($0) }
@@ -78,8 +81,14 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         do {
             try VNImageRequestHandler(cvPixelBuffer: pixels, options: [:]).perform([request])
             let hands = request.results ?? []
-            let right = hands.first(where: { $0.chirality == .right })
-            let left = hands.first(where: { $0.chirality == .left })
+            let candidates = hands.compactMap { hand -> (VNHumanHandPoseObservation, HandDetection)? in
+                guard let wrist = try? hand.recognizedPoint(.wrist), wrist.confidence >= 0.2 else { return nil }
+                let reported: GestureHand? = hand.chirality == .right ? .right : hand.chirality == .left ? .left : nil
+                return (hand, HandDetection(wrist: wrist.location, reportedHand: reported))
+            }
+            let assignments = identityTracker.assign(candidates.map(\.1))
+            let right = assignments[.right].map { candidates[$0].0 }
+            let left = assignments[.left].map { candidates[$0].0 }
             let rightFeatures = right.flatMap(Self.makeFeatures)
             let leftFeatures = left.flatMap(Self.makeFeatures)
             let sample = (rightFeatures ?? leftFeatures).map { primary -> HandSample in
@@ -89,7 +98,10 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 sample.rightFist = right.map(Self.isFist) ?? false
                 return sample
             }
-            let skeletons = hands.map(Self.makeSkeleton)
+            let skeletons = GestureHand.allCases.compactMap { hand -> HandSkeleton? in
+                guard let index = assignments[hand] else { return nil }
+                return Self.makeSkeleton(candidates[index].0, handedness: hand.rawValue)
+            }
             let imageSize = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
             DispatchQueue.main.async { [weak self] in self?.onFrame?(sample, skeletons, imageSize) }
         } catch {
@@ -105,13 +117,13 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         .littleMCP, .littlePIP, .littleDIP, .littleTip
     ]
 
-    private static func makeSkeleton(_ hand: VNHumanHandPoseObservation) -> HandSkeleton {
+    private static func makeSkeleton(_ hand: VNHumanHandPoseObservation, handedness: String) -> HandSkeleton {
         HandSkeleton(
             points: joints.map { joint in
                 guard let point = try? hand.recognizedPoint(joint), point.confidence >= 0.2 else { return nil }
                 return point.location
             },
-            handedness: hand.chirality == .left ? "Left" : hand.chirality == .right ? "Right" : "Hand"
+            handedness: handedness
         )
     }
 
