@@ -512,6 +512,11 @@ extension AppSettings {
             logSuppression("repeat_blocked", gesture: gesture)
             return
         }
+        if !GestureMatcher.isDynamic(gesture), GestureMatcher.isHandMoving(window, hand: gesture.primaryHand) {
+            activationGate.reset()
+            logSuppression("static_during_motion", gesture: gesture)
+            return
+        }
         guard activationGate.observe(gesture, at: Date()) else { return }
         repeatGate.didTrigger(gesture, sample: sample, at: Date())
         recent.removeAll()

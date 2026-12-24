@@ -162,6 +162,8 @@ struct GestureRepeatGate {
     private var heldPrimaryHand: GestureHand = .right
     private var heldRequiresOtherHand = false
     private var heldRequiresOtherFist = false
+    private var heldAfterMovement = false
+    private var movementSettlesAt: Date?
     private var releaseFrames = 0
     private var lastMovementAt: [UUID: Date] = [:]
 
@@ -170,13 +172,20 @@ struct GestureRepeatGate {
         heldStaticPose = nil
         heldRequiresOtherHand = false
         heldRequiresOtherFist = false
+        heldAfterMovement = false
+        movementSettlesAt = nil
         releaseFrames = 0
         lastMovementAt = [:]
     }
 
-    mutating func observe(_ sample: HandSample?) -> Bool {
+    mutating func observe(_ sample: HandSample?, at time: Date = Date()) -> Bool {
         guard let heldStaticPose else { return false }
         let current = sample?.features(for: heldPrimaryHand)
+        if heldAfterMovement, let current, let movementSettlesAt, time < movementSettlesAt {
+            self.heldStaticPose = current
+            releaseFrames = 0
+            return false
+        }
         let otherHandPresent = sample?.otherHandVisible(primary: heldPrimaryHand) ?? false
         let otherHandFist = sample?.otherHandFist(primary: heldPrimaryHand) ?? false
         if let current, GestureMatcher.poseDistance(heldStaticPose, current) <= 0.35,
@@ -188,6 +197,8 @@ struct GestureRepeatGate {
             if releaseFrames >= 6 {
                 heldStaticID = nil
                 self.heldStaticPose = nil
+                heldAfterMovement = false
+                movementSettlesAt = nil
                 releaseFrames = 0
                 return true
             }
@@ -199,18 +210,28 @@ struct GestureRepeatGate {
         if GestureMatcher.isDynamic(template) {
             return time.timeIntervalSince(lastMovementAt[template.id] ?? .distantPast) >= 0.35
         }
-        return heldStaticID != template.id
+        return heldStaticID != template.id && !(heldAfterMovement && heldPrimaryHand == template.primaryHand)
     }
 
     mutating func didTrigger(_ template: GestureTemplate, sample: HandSample, at time: Date) {
         if GestureMatcher.isDynamic(template) {
             lastMovementAt[template.id] = time
+            heldStaticID = template.id
+            heldStaticPose = sample.features(for: template.primaryHand)
+            heldPrimaryHand = template.primaryHand
+            heldRequiresOtherHand = false
+            heldRequiresOtherFist = false
+            heldAfterMovement = true
+            movementSettlesAt = time.addingTimeInterval(0.5)
+            releaseFrames = 0
         } else {
             heldStaticID = template.id
             heldPrimaryHand = template.primaryHand
             heldStaticPose = sample.features(for: template.primaryHand)
             heldRequiresOtherHand = template.requiresTwoHands || template.requiresLeftFist
             heldRequiresOtherFist = template.requiresLeftFist
+            heldAfterMovement = false
+            movementSettlesAt = nil
             releaseFrames = 0
         }
     }
@@ -253,6 +274,16 @@ enum GestureMatcher {
             let pose = poseDistance(first, frame)
             return max(maximum, travel, pose)
         }
+    }
+
+    static func isHandMoving(_ samples: [HandSample], hand: GestureHand) -> Bool {
+        guard samples.count >= 4,
+              let first = samples[samples.count - 4].features(for: hand),
+              let last = samples.last?.features(for: hand),
+              first.count == last.count, first.count >= 44 else { return false }
+        let wrist = first.count - 2
+        let travel = hypot(last[wrist] - first[wrist], last[wrist + 1] - first[wrist + 1]) * 4
+        return max(travel, poseDistance(first, last)) >= 0.10
     }
 
     static func movementRange(_ sequence: [[Double]], preferLatest: Bool, normalized: Bool = false) -> Range<Int>? {
@@ -449,6 +480,11 @@ enum GestureMatcher {
             .filter { $0.1 <= $0.0.threshold }
             .sorted { $0.1 < $1.1 }
         guard let winner = ranked.first else { return nil }
+        let movements = ranked.filter { isDynamic($0.0) }
+        if let movement = movements.first {
+            if movements.count > 1 && movements[1].1 - movement.1 < 0.03 { return nil }
+            return movement.0
+        }
         if ranked.count > 1 && ranked[1].1 - winner.1 < 0.03 { return nil }
         return winner.0
     }

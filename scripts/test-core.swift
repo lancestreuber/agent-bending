@@ -120,6 +120,14 @@ import Foundation
         repeatGate.didTrigger(motionTemplate, sample: oneHand[0], at: started)
         precondition(!repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.2)))
         precondition(repeatGate.permits(motionTemplate, at: started.addingTimeInterval(0.5)))
+        precondition(!repeatGate.permits(solo, at: started.addingTimeInterval(0.5)))
+        let endingFist = HandSample(features: Array(repeating: 0.25, count: 42) + [0.3, 0.4], leftFeatures: nil, leftFist: false)
+        precondition(!repeatGate.observe(endingFist, at: started.addingTimeInterval(0.25)))
+        for _ in 0..<20 { precondition(!repeatGate.observe(endingFist, at: started.addingTimeInterval(1))) }
+        precondition(!repeatGate.permits(solo, at: started.addingTimeInterval(1)))
+        for _ in 0..<5 { precondition(!repeatGate.observe(released, at: started.addingTimeInterval(1.1))) }
+        precondition(repeatGate.observe(released, at: started.addingTimeInterval(1.1)))
+        precondition(repeatGate.permits(solo, at: started.addingTimeInterval(1.1)))
 
         var activationGate = GestureActivationGate()
         precondition(!activationGate.observe(solo, at: started))
@@ -163,6 +171,13 @@ import Foundation
         let quickSamples = quickFrames.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
         precondition(GestureMatcher.movementRange(quickFrames, preferLatest: true) != nil)
         precondition(GestureMatcher.bestMatch(quickSamples, templates: [shortMotion], app: "Brave Browser") != nil)
+        var overlappingPose = GestureTemplate(name: "Terminal pose", action: .shortcut)
+        overlappingPose.motion = .hold
+        overlappingPose.examples = Array(repeating: Array(repeating: movingFrame(0.275), count: 12), count: 5)
+        precondition(GestureMatcher.bestMatch(quickSamples, templates: [overlappingPose], app: "Brave Browser")?.id == overlappingPose.id)
+        precondition(GestureMatcher.bestMatch(quickSamples, templates: [overlappingPose, shortMotion], app: "Brave Browser")?.id == shortMotion.id)
+        precondition(GestureMatcher.isHandMoving(Array(quickSamples.prefix(7)), hand: .right))
+        precondition(!GestureMatcher.isHandMoving(Array(repeating: quickSamples.last!, count: 4), hand: .right))
         let movingOnly = (0..<7).map { movingFrame(Double($0) * 0.275 / 6) }
         let movingOnlySamples = movingOnly.map { HandSample(features: $0, leftFeatures: nil, leftFist: false) }
         precondition(GestureMatcher.bestMatch(movingOnlySamples, templates: [shortMotion], app: "Brave Browser") != nil)
