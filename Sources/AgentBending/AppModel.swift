@@ -55,9 +55,9 @@ extension AppSettings {
     @Published private(set) var gestureIndicators: [UUID: GestureIndicator] = [:]
     @Published private(set) var codexBusy = false
     @Published private(set) var codexMessage = ""
-    @Published private(set) var codexProposal: CodexActionProposal?
-    @Published private(set) var codexProposalID: UUID?
+    @Published private(set) var codexActivity = ""
     @Published private(set) var codexTargetID: UUID?
+    @Published private(set) var codexConversations: [UUID: CodexConversation] = [:]
     @Published private(set) var scriptTestBusy = false
     @Published private(set) var scriptTestResult = ""
     @Published private(set) var scriptTestGestureID: UUID?
@@ -84,7 +84,6 @@ extension AppSettings {
     private var lastLoggedSuppression: [String: Date] = [:]
     private var indicatorExpiryTimer: Timer?
     private let settingsURL: URL
-    private var codexOriginalRequest = ""
 
     private var liveStatus: String {
         if !tracking { return "Stopped" }
@@ -97,6 +96,7 @@ extension AppSettings {
             .appendingPathComponent("Library/Application Support/AgentBending", isDirectory: true)
         settingsURL = directory.appendingPathComponent("settings.json")
         settings = (try? Data(contentsOf: settingsURL)).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) } ?? AppSettings()
+        codexConversations = Dictionary(uniqueKeysWithValues: settings.gestures.map { ($0.id, CodexConversationStore.load($0.id)) })
         for index in settings.gestures.indices where settings.gestures[index].examples.isEmpty && settings.gestures[index].threshold == 0.24 {
             settings.gestures[index].threshold = 0.18
         }
@@ -237,6 +237,7 @@ extension AppSettings {
 
     func addGesture() {
         settings.gestures.append(GestureTemplate(name: "New gesture", action: .shortcut))
+        if let id = settings.gestures.last?.id { codexConversations[id] = CodexConversation() }
         save()
     }
 
@@ -249,6 +250,7 @@ extension AppSettings {
             return
         }
         settings = updated
+        codexConversations = Dictionary(uniqueKeysWithValues: settings.gestures.map { ($0.id, CodexConversationStore.load($0.id)) })
         refreshActions()
         gestureIndicators = [:]
         dynamicGreenUntil = [:]
@@ -265,52 +267,79 @@ extension AppSettings {
         settings.gestures[index].argument = choice.argument
         settings.gestures[index].appFilter = choice.appFilter
         save()
-        codexProposal = nil
-        codexProposalID = nil
         status = "Assigned: \(choice.title)"
     }
 
-    func planAction(_ description: String, for id: UUID, feedback: String = "", forceScript: Bool = false) {
-        let reply = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
-        let request = (reply.isEmpty ? description : codexOriginalRequest).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !codexBusy, !request.isEmpty, settings.gestures.contains(where: { $0.id == id }) else { return }
-        let previous = reply.isEmpty ? nil : codexProposal
-        let lastTest = reply.isEmpty || scriptTestGestureID != id ? "" : scriptTestResult
-        if reply.isEmpty { codexOriginalRequest = request; scriptTestResult = ""; scriptTestGestureID = nil }
+    @discardableResult func sendCodexMessage(_ text: String, for id: UUID, imageURL: URL? = nil) -> Bool {
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !codexBusy, !request.isEmpty,
+              let gesture = settings.gestures.first(where: { $0.id == id }) else { return false }
+        var conversation = codexConversations[id] ?? CodexConversationStore.load(id)
+        let priorHistory = conversation.messages
+        conversation.messages.append(CodexChatMessage(role: "user", text: request + (imageURL.map { " [Screenshot: \($0.lastPathComponent)]" } ?? "")))
+        do { try CodexConversationStore.save(conversation, for: id) }
+        catch { codexMessage = "Could not save chat: \(error.localizedDescription)"; return false }
+        codexConversations[id] = conversation
+        let sessionID = conversation.sessionID
+        let related = settings.gestures.filter { $0.id != id }.map { other in
+            let chat = codexConversations[other.id] ?? CodexConversationStore.load(other.id)
+            let recent = chat.messages.suffix(2).map(\.text).joined(separator: " / ")
+            return "\(other.name) [\(other.id.uuidString)]: \(other.action.rawValue); recent chat: \(String(recent.prefix(300)))"
+        }.joined(separator: "\n")
+        let lastTest = conversation.lastTestResult
+        let binding = "\(gesture.action.rawValue); argument: \(gesture.argument); frontmost-app restriction: \(gesture.appFilter.isEmpty ? "none" : gesture.appFilter)"
+        let script = gesture.action == .runScript ? (try? String(contentsOf: ScriptAction.url(for: id), encoding: .utf8)) ?? "" : ""
+        let runningApps = Array(Set(NSWorkspace.shared.runningApplications.compactMap(\.localizedName))).sorted().prefix(40).joined(separator: ", ")
+        let computerContext = "Frontmost app: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"); running apps: \(runningApps). Codex can inspect local apps and files with read-only commands; it has no live screen view."
         codexBusy = true
         codexTargetID = id
-        codexMessage = "Asking Codex to prepare an action…"
-        codexProposal = nil
-        codexProposalID = nil
+        codexMessage = ""
+        codexActivity = "Thinking…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try CodexActionPlanner.plan(request, previous: previous, feedback: reply, testResult: lastTest, forceScript: forceScript) }
+            let result = Result { try CodexActionPlanner.plan(request, sessionID: sessionID, history: priorHistory,
+                                                               gestureName: gesture.name, currentBinding: binding,
+                                                               savedScript: script, computerContext: computerContext,
+                                                               otherGestures: related, testResult: lastTest, imageURL: imageURL,
+                                                               onProgress: { [weak self] activity in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.codexTargetID == id, self.codexBusy else { return }
+                    self.codexActivity = activity
+                }
+            }) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.codexBusy = false
+                self.codexActivity = ""
                 guard self.settings.gestures.contains(where: { $0.id == id }) else { return }
+                var updated = self.codexConversations[id] ?? CodexConversationStore.load(id)
                 switch result {
-                case .success(let proposal):
-                    self.codexProposal = proposal
-                    self.codexProposalID = id
-                    self.codexMessage = proposal.action == "question" ? proposal.question : "Syntax checked. Review the action, then use it."
+                case .success(let turn):
+                    updated.sessionID = turn.sessionID
+                    updated.messages.append(CodexChatMessage(role: "assistant", text: turn.proposal.chatReply))
+                    updated.proposal = turn.proposal.resolvedAction == nil ? nil : turn.proposal
                 case .failure(let error):
                     self.codexMessage = error.localizedDescription
                 }
+                self.codexConversations[id] = updated
+                do { try CodexConversationStore.save(updated, for: id) }
+                catch { self.codexMessage = "Could not save chat: \(error.localizedDescription)" }
             }
         }
+        return true
     }
 
     func applyCodexProposal(to id: UUID) {
-        guard codexProposalID == id, let proposal = codexProposal,
+        guard let proposal = codexConversations[id]?.proposal,
               let action = proposal.resolvedAction else { return }
         if action == .runScript {
             do { try ScriptAction.save(proposal.script, for: id) }
             catch { codexMessage = "Could not save the script: \(error.localizedDescription)"; return }
         }
         apply(ActionChoice("codex", "Codex", proposal.summary, "", action, proposal.argument, proposal.appFilter), to: id)
-        codexProposal = proposal
-        codexProposalID = id
-        codexMessage = "Action assigned. Run the script once to test what it does."
+        codexConversations[id]?.proposal = nil
+        codexConversations[id]?.lastTestResult = ""
+        if let conversation = codexConversations[id] { try? CodexConversationStore.save(conversation, for: id) }
+        codexMessage = ""
     }
 
     func testScript(for id: UUID) {
@@ -325,7 +354,8 @@ extension AppSettings {
                 guard let self else { return }
                 self.scriptTestBusy = false
                 self.scriptTestResult = (result.succeeded ? "Script exited successfully: " : "Script failed: ") + result.message
-                self.codexMessage = "Test finished. You can describe what to change below."
+                self.codexConversations[id]?.lastTestResult = self.scriptTestResult
+                if let conversation = self.codexConversations[id] { try? CodexConversationStore.save(conversation, for: id) }
                 if let gesture = self.settings.gestures.first(where: { $0.id == id }) {
                     DiagnosticLog.record(result.succeeded ? "script_test_succeeded" : "script_test_failed", gesture: gesture)
                 }

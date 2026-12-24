@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import CoreFoundation
+import UniformTypeIdentifiers
 
 @MainActor private enum AppRuntime {
     static let model = AppModel()
@@ -128,20 +129,29 @@ private struct StudioView: View {
     @ObservedObject var model: AppModel
     @State private var selection: UUID?
     @State private var previewExpanded = false
-    @State private var actionDescription = ""
-    @State private var actionFeedback = ""
+    @State private var chatDrafts: [UUID: String] = [:]
+    @State private var chatImages: [UUID: URL] = [:]
+    @State private var gestureSearch = ""
     private var selectedIndex: Int? { model.settings.gestures.firstIndex { $0.id == selection } }
+    private var visibleGestures: [GestureTemplate] {
+        let query = gestureSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return model.settings.gestures }
+        return model.settings.gestures.filter { gesture in
+            gesture.name.localizedCaseInsensitiveContains(query) ||
+            (model.codexConversations[gesture.id]?.messages.contains { $0.text.localizedCaseInsensitiveContains(query) } ?? false)
+        }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Gestures").font(.title2.bold())
+                TextField("Search gestures and chats", text: $gestureSearch)
+                    .textFieldStyle(.roundedBorder)
                 List {
-                    ForEach(model.settings.gestures) { gesture in
+                    ForEach(visibleGestures) { gesture in
                         Button {
                             selection = gesture.id
-                            actionDescription = ""
-                            actionFeedback = ""
                         } label: {
                             HStack(spacing: 9) {
                                 Circle()
@@ -152,6 +162,9 @@ private struct StudioView: View {
                                     Text(gesture.name)
                                     Text(gesture.examples.isEmpty ? "Record an example to light up" : "\(gesture.action.rawValue) · \(GestureMatcher.compatibleExampleCount(gesture)) usable examples")
                                         .font(.caption).foregroundStyle(.secondary)
+                                    if let count = model.codexConversations[gesture.id]?.messages.count, count > 0 {
+                                        Text("\(count) chat messages").font(.caption2).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -291,94 +304,95 @@ private struct StudioView: View {
     @ViewBuilder private func actionEditor(_ index: Int) -> some View {
         let id = model.settings.gestures[index].id
         let action = model.settings.gestures[index].action
-        Text("Currently: \(action.rawValue)\(model.settings.gestures[index].argument.isEmpty ? "" : " · \(model.settings.gestures[index].argument)")")
-            .font(.caption).foregroundStyle(.secondary)
-        HStack {
-            Text("Run in")
-            TextField("Any app (leave blank)", text: gestureBinding(index, \.appFilter))
-                .textFieldStyle(.roundedBorder)
-        }
-        if !model.settings.gestures[index].appFilter.isEmpty {
-            Text("This gesture runs only while \(model.settings.gestures[index].appFilter) is the active app. Studio shows handshape matches even when this rule would block the action.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+        Text("Assigned: \(action.rawValue)\(model.settings.gestures[index].argument.isEmpty ? "" : " · \(model.settings.gestures[index].argument)")")
+            .font(.subheadline).foregroundStyle(.secondary)
         if action == .runScript {
-            HStack {
-                Button(model.scriptTestBusy ? "Running…" : "Run saved script once") { model.testScript(for: id) }
-                    .disabled(model.scriptTestBusy)
-                Text("Runs the real workflow, including any messages or other effects.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if model.scriptTestGestureID == id && !model.scriptTestResult.isEmpty {
-                Text(model.scriptTestResult).font(.caption).textSelection(.enabled)
-                Text("This result is shared with Codex if you send feedback.")
-                    .font(.caption).foregroundStyle(.secondary)
+            Button(model.scriptTestBusy ? "Running…" : "Run saved script once") { model.testScript(for: id) }
+                .disabled(model.scriptTestBusy)
+            if let result = model.codexConversations[id]?.lastTestResult, !result.isEmpty {
+                Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
-        TextField("For example: type 👍 where I’m writing", text: $actionDescription)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit { model.planAction(actionDescription, for: id, forceScript: true) }
-        HStack {
-            Button(model.codexBusy ? "Codex is working…" : "Build custom workflow with Codex") {
-                model.planAction(actionDescription, for: id, forceScript: true)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(actionDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.codexBusy)
-            Text("Uses your local Codex CLI sign-in")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        if model.codexTargetID == id && (model.codexBusy || !model.codexMessage.isEmpty) {
-            Text(model.codexMessage).font(.caption).foregroundStyle(.secondary)
-        }
-        if model.codexProposalID == id, let proposal = model.codexProposal {
-            VStack(alignment: .leading, spacing: 6) {
-                if proposal.action == "question" {
-                    Text("Codex needs one detail").font(.headline)
-                    Text(proposal.question)
-                } else {
-                    Text("Proposed workflow").font(.headline)
-                    Text(proposal.summary)
-                    if proposal.action == "script" {
-                        Text("Syntax checked, but not run. After assigning it, use Run script once to test the result.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text("How it works").font(.subheadline.bold())
-                        ForEach(proposal.steps.indices, id: \.self) { step in
-                            Text("\(step + 1). \(proposal.steps[step])")
+        Text("Chat with Codex").font(.headline)
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(model.codexConversations[id]?.messages ?? []) { message in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(message.role == "user" ? "You" : "Codex")
+                                .font(.caption.bold()).foregroundStyle(message.role == "user" ? Color.accentColor : .secondary)
+                            Text(message.text).textSelection(.enabled)
                         }
-                        Text("What it uses").font(.subheadline.bold())
-                        Text(proposal.access)
-                        Text("What it changes").font(.subheadline.bold())
-                        Text(proposal.changes)
-                        DisclosureGroup("Technical details: show script") {
-                            ScrollView {
-                                Text(proposal.script)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .frame(maxHeight: 220)
-                        }
-                    } else {
-                        Text("\(proposal.resolvedAction?.rawValue ?? "Action")\(proposal.argument.isEmpty ? "" : ": \(proposal.argument)")")
-                            .font(.caption).foregroundStyle(.secondary)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(message.role == "user" ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.09),
+                                    in: RoundedRectangle(cornerRadius: 10))
                     }
-                    Text("This workflow will run with your Mac user permissions after you assign it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Use this action") { model.applyCodexProposal(to: id) }
-                        .buttonStyle(.borderedProminent)
+                    if model.codexBusy && model.codexTargetID == id {
+                        ProgressView(model.codexActivity.isEmpty ? "Codex is working…" : model.codexActivity).padding(8)
+                    }
+                    Color.clear.frame(height: 1).id("chat-bottom")
                 }
-                TextField("What should Codex change or clarify?", text: $actionFeedback)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { sendActionFeedback(id) }
-                Button("Send feedback to Codex") { sendActionFeedback(id) }
-                    .disabled(actionFeedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.codexBusy)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: model.codexConversations[id]?.messages.count) { _, _ in scroll.scrollTo("chat-bottom", anchor: .bottom) }
+            .onChange(of: selection) { _, _ in scroll.scrollTo("chat-bottom", anchor: .bottom) }
+        }
+        .frame(height: 240)
+        .background(Color.secondary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        if model.codexTargetID == id && !model.codexMessage.isEmpty {
+            Text(model.codexMessage).font(.caption).foregroundStyle(.orange)
+        }
+        if let proposal = model.codexConversations[id]?.proposal {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Proposed action").font(.headline)
+                Text(proposal.summary)
+                if proposal.action == "script" {
+                    ForEach(proposal.steps.indices, id: \.self) { step in
+                        Text("\(step + 1). \(proposal.steps[step])")
+                    }
+                    Text("Uses: \(proposal.access)").font(.caption).foregroundStyle(.secondary)
+                    Text("Changes: \(proposal.changes)").font(.caption).foregroundStyle(.secondary)
+                    Text("Syntax checked; behavior needs a test run.").font(.caption).foregroundStyle(.secondary)
+                    DisclosureGroup("Show script") {
+                        Text(proposal.script).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    }
+                }
+                Button("Use this action") { model.applyCodexProposal(to: id) }
+                    .buttonStyle(.borderedProminent)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        }
+        HStack(alignment: .bottom) {
+            TextField("Ask Codex what this gesture should do, or reply here…", text: chatDraftBinding(id), axis: .vertical)
+                .lineLimit(2...5)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { sendChat(id) }
+            Button("Send") { sendChat(id) }
+                .buttonStyle(.borderedProminent)
+                .disabled((chatDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.codexBusy)
         }
         HStack {
-            Menu("Or choose from the list…") {
+            Button {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.png, .jpeg, .heic]
+                panel.allowsMultipleSelection = false
+                panel.begin { response in
+                    if response == .OK, let url = panel.url { chatImages[id] = url }
+                }
+            } label: {
+                Label("Attach screenshot", systemImage: "paperclip")
+            }
+            if let image = chatImages[id] {
+                Text(image.lastPathComponent).font(.caption).lineLimit(1)
+                Button("Remove", systemImage: "xmark.circle") { chatImages[id] = nil }
+                    .labelStyle(.iconOnly)
+            }
+        }
+        DisclosureGroup("Quick actions") {
+            Menu("Choose action") {
                 ForEach(["Agent Bending", "Wispr Flow", "Karabiner", "Browser", "Herdr", "Mac", "Custom"], id: \.self) { category in
                     Menu(category) {
                         ForEach(model.actionChoices.filter { $0.category == category }) { choice in
@@ -388,12 +402,8 @@ private struct StudioView: View {
                     }
                 }
             }
-            .buttonStyle(.borderedProminent)
             Button("Refresh list") { model.refreshActions() }
-            Spacer()
         }
-        Text("Codex writes a new local script for your description. Review it before assigning it. The command list works offline.")
-            .font(.caption).foregroundStyle(.secondary)
         if action == .typeText || action == .openApp || action == .shortcut {
             TextField(action == .typeText ? "Text to type" : action == .openApp ? "App name" : "Shortcut, e.g. cmd+shift+right", text: gestureBinding(index, \.argument))
                 .textFieldStyle(.roundedBorder)
@@ -406,6 +416,10 @@ private struct StudioView: View {
             }
         }
         DisclosureGroup("Advanced action fields") {
+            HStack {
+                Text("Run in")
+                TextField("Any app", text: gestureBinding(index, \.appFilter))
+            }
             Picker("Action type", selection: gestureBinding(index, \.action)) {
                 ForEach(GestureAction.allCases) { option in Text(option.rawValue).tag(option) }
             }
@@ -422,24 +436,18 @@ private struct StudioView: View {
         Picker("Gesture motion", selection: gestureBinding(index, \.motion)) {
             ForEach(GestureMotion.allCases) { motion in Text(motion.rawValue).tag(motion) }
         }
-        Text("Choose Hold for a handshape such as an open palm. Choose Movement for a swipe or an opening motion. Auto uses the strongest part of each recording.")
-            .font(.caption).foregroundStyle(.secondary)
         HStack {
             Text("Recording window")
             Slider(value: gestureBinding(index, \.captureSeconds), in: 0.75...4.0, step: 0.25)
             Text("\(model.settings.gestures[index].captureSeconds.formatted(.number.precision(.fractionLength(2))))s")
                 .monospacedDigit().frame(width: 48)
         }
-        Text("This is the maximum for movements. Hold gestures capture a brief pose after the countdown. Movement examples discard quiet time before and after the motion.")
-            .font(.caption).foregroundStyle(.secondary)
         HStack {
             Text("Match tolerance")
             Slider(value: gestureBinding(index, \.threshold), in: 0.08...0.45)
             Text(model.settings.gestures[index].threshold.formatted(.number.precision(.fractionLength(2))))
                 .monospacedDigit().frame(width: 38)
         }
-        Text("Lower tolerance reduces accidental matches. Train and test in the same camera position.")
-            .font(.caption).foregroundStyle(.secondary)
         if GestureMatcher.isDynamic(model.settings.gestures[index]) {
             HStack {
                 Text("Speed flexibility")
@@ -447,8 +455,6 @@ private struct StudioView: View {
                 Text(model.settings.gestures[index].speedFlexibility.formatted(.number.precision(.fractionLength(2))))
                     .monospacedDigit().frame(width: 38)
             }
-            Text("Higher allows the same movement at different speeds. Match tolerance above controls how closely the hand path must match your recordings.")
-                .font(.caption).foregroundStyle(.secondary)
         }
         DisclosureGroup("Hand requirements") {
             Picker("Primary hand", selection: gestureBinding(index, \.primaryHand)) {
@@ -456,8 +462,6 @@ private struct StudioView: View {
             }
             Toggle("Require other hand visible", isOn: twoHandBinding(index))
             Toggle("Require other hand to be a fist", isOn: leftFistBinding(index))
-            Text("Only the primary hand is scored. The other hand can act as a trigger. If you change the primary hand, you may need new examples.")
-                .font(.caption).foregroundStyle(.secondary)
         }
         if model.settings.gestures[index].examples.count > 0 {
             Button("Clear examples") {
@@ -468,11 +472,16 @@ private struct StudioView: View {
         }
     }
 
-    private func sendActionFeedback(_ id: UUID) {
-        let feedback = actionFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !feedback.isEmpty else { return }
-        model.planAction(actionDescription, for: id, feedback: feedback, forceScript: true)
-        actionFeedback = ""
+    private func chatDraftBinding(_ id: UUID) -> Binding<String> {
+        Binding(get: { chatDrafts[id] ?? "" }, set: { chatDrafts[id] = $0 })
+    }
+
+    private func sendChat(_ id: UUID) {
+        let text = (chatDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard model.sendCodexMessage(text, for: id, imageURL: chatImages[id]) else { return }
+        chatDrafts[id] = ""
+        chatImages[id] = nil
     }
 
     private func twoHandBinding(_ index: Int) -> Binding<Bool> {
